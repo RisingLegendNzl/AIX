@@ -4,7 +4,8 @@ import * as evo from './api/evolutionApi.js';
 import { apiContext } from './api/apiContextManager.js';
 import { dom, addTrainingLogEntry, updateApiLiveButtonState, updateHistoricalDataIndicator, getRouletteNumberColor } from './ui.helpers.js';
 import { handleSubmitResult, handleNewCalculation, loadApiHistoryIntoApp } from './ui.events.js';
-import { updateMainRecommendationDisplay } from './ui.cards.js';
+import { renderHistory } from './ui.cards.js';
+import * as state from './state.js';
 
 const SELECTED_TABLE_KEY = 'aixSelectedTable';
 
@@ -171,11 +172,10 @@ function refreshPillAge() {
 
 function updateControls() {
     const hasTable = !!selectedTable();
-    const auto = apiContext.isAutoModeEnabled();
     if (dom.apiAutoToggle) dom.apiAutoToggle.disabled = !hasTable;
     if (dom.apiRefreshButton) dom.apiRefreshButton.disabled = !hasTable;
     if (dom.apiLoadHistoryButton) dom.apiLoadHistoryButton.disabled = !hasTable;
-    if (dom.apiLiveButton) dom.apiLiveButton.disabled = !hasTable || !auto;
+    if (dom.apiLiveButton) dom.apiLiveButton.disabled = !hasTable;
     if (dom.apiConnectButton) dom.apiConnectButton.textContent = tablesLoaded ? 'Refresh tables' : 'Load tables';
     renderPollInfo();
 }
@@ -233,7 +233,11 @@ async function loadTables() {
 }
 
 function selectTable(tableId) {
-    if (!tableId || tableId === selectedTable()) return;
+    if (!tableId) return;
+    if (tableId === selectedTable()) {
+        primeFromTable();
+        return;
+    }
     const wasLive = apiContext.isLivePollingActive();
     apiContext.setContext('evolution', tableId);
     try { localStorage.setItem(SELECTED_TABLE_KEY, tableId); } catch { /* storage unavailable */ }
@@ -248,25 +252,45 @@ function selectTable(tableId) {
     const focusTarget = dom.apiTableBoard?.querySelector(`[data-table-id="${CSS.escape(tableId)}"]`);
     if (focusTarget) focusTarget.focus();
 
-    setStatus(wasLive
-        ? `Switched to ${tableName(tableId)}. Live mode stopped; start it again for this table.`
-        : `${tableName(tableId)} selected. Load its history to calibrate, or go live.`);
+    if (wasLive) addTrainingLogEntry('info', `Switched to ${tableName(tableId)}; live mode stopped`);
+    primeFromTable();
 }
 
-async function refreshLatest() {
+/**
+ * Drops an unresolved calculation that was made from other numbers, so the
+ * next result is scored against the table's own latest two spins.
+ */
+function discardPendingCalculation() {
+    const pendingId = state.currentPendingCalculationId;
+    if (pendingId === null || pendingId === undefined) return;
+    const index = state.history.findIndex(item => item.id === pendingId && item.status === 'pending' && item.winningNumber === null);
+    if (index !== -1) state.history.splice(index, 1);
+    state.setCurrentPendingCalculationId(null);
+}
+
+/**
+ * Fills "Number to subtract" and "Subtract from" with the table's two latest spins
+ * (older one first), clears "Winning number" for the spin still to come, and starts
+ * a calculation for it. Live mode then continues from the newest round.
+ * @param {Object} [options]
+ * @param {boolean} [options.quiet=false] - Skip the status line (used on page load)
+ */
+async function primeFromTable({ quiet = false } = {}) {
     const table = selectedTable();
     if (!table) return;
     const button = dom.apiRefreshButton;
     if (button) { button.disabled = true; button.setAttribute('aria-busy', 'true'); }
-    setStatus('Fetching latest rounds…');
+    if (!quiet) setStatus(`Reading the latest spins at ${tableName(table)}…`);
 
     try {
-        // One history page gives the newest rounds in order; /v1/live tops it up
-        // because history is filled in batches and can trail by a few minutes.
+        // History gives the newest rounds in order; /v1/live tops it up because
+        // history is filled in batches and can trail by a few minutes.
         const [page, live] = await Promise.all([
             evo.getHistoryPage({ table, limit: 20 }).catch(() => null),
             evo.getLive(table)
         ]);
+        if (table !== selectedTable()) return; // another table was picked meanwhile
+
         const entry = live.tables.find(t => t.table_id === table);
         if (entry) { liveByTable[table] = entry; lastTickAt = Date.now(); }
 
@@ -277,17 +301,26 @@ async function refreshLatest() {
         }
         const spins = rounds.map(r => r.number);
 
-        if (spins.length >= 2 && !apiContext.isAutoModeEnabled()) {
-            dom.number1.value = spins[1];
-            dom.number2.value = spins[0];
-            await updateMainRecommendationDisplay();
-        }
-
         renderTableBoard();
         renderPlanSummary();
-        setStatus(spins.length
-            ? `Latest at ${tableName(table)}: ${spins.slice(0, 8).join(', ')}`
-            : 'No rounds returned for this table yet.');
+
+        if (spins.length < 2) {
+            setStatus(`${tableName(table)} has not spun enough yet to fill the numbers.`, 'warning');
+            return;
+        }
+
+        // Newest spin is what the next result is subtracted from
+        discardPendingCalculation();
+        apiContext.replaceContextSpins(spins);
+        apiContext.markLatestRound(rounds[0]);
+        dom.number1.value = spins[1];
+        dom.number2.value = spins[0];
+        dom.winningNumberInput.value = '';
+        handleNewCalculation(true);
+        renderHistory();
+        state.saveState();
+
+        setStatus(`${tableName(table)}: ${spins[1]} then ${spins[0]}. Go live and the next spin fills in as the winning number.`);
     } catch (error) {
         setStatus(evo.describeError(error), 'error');
     } finally {
@@ -379,7 +412,10 @@ async function processRound(round) {
 
     if (!isNaN(num1) && !isNaN(num2)) {
         dom.winningNumberInput.value = spin;
+        dom.winningNumberInput.classList.add('just-landed');
+        await sleep(600);
         await handleSubmitResult(true);
+        dom.winningNumberInput.classList.remove('just-landed');
         // handleSubmitResult queues the next calculation; let it run before the next round
         await sleep(150);
     } else {
@@ -395,7 +431,14 @@ async function processRound(round) {
 
 function startLive() {
     const table = selectedTable();
-    if (!table || !apiContext.isAutoModeEnabled()) return;
+    if (!table) return;
+
+    // Following a table means results come from it, so switch auto mode on
+    if (!apiContext.isAutoModeEnabled()) {
+        apiContext.setAutoMode(true);
+        if (dom.apiAutoToggle) dom.apiAutoToggle.checked = true;
+        document.body.classList.add('is-auto-mode');
+    }
 
     const started = apiContext.startLivePolling({
         getIntervalMs: () => evo.recommendedPollMs(apiContext.getMeta()?.plan),
@@ -498,7 +541,8 @@ export function attachApiEventHandlers() {
         apiContext.setContext('evolution', saved);
         renderTableBoard();
         renderLivePill('off');
-        setStatus(`${tableName(saved)} selected. Load tables to see what is spinning now.`);
+        setStatus(`${tableName(saved)} selected.`);
+        primeFromTable({ quiet: true });
     } else {
         setStatus('Load tables to see the latest number at each Evolution table.');
     }
@@ -532,6 +576,6 @@ export function attachApiEventHandlers() {
         }
     });
 
-    dom.apiRefreshButton?.addEventListener('click', refreshLatest);
+    dom.apiRefreshButton?.addEventListener('click', () => primeFromTable());
     dom.apiLoadHistoryButton?.addEventListener('click', loadHistory);
 }

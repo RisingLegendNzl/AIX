@@ -279,6 +279,7 @@ strong { font-weight: 600; }
 .well-input:hover { border-color: var(--line-strong); }
 .well-input:focus-visible { outline: 2px solid var(--chalk); outline-offset: 1px; border-color: transparent; }
 .well-input:disabled { opacity: 0.5; }
+.well-input.just-landed { border-color: var(--marker); color: var(--marker); }
 
 .swap-btn {
     width: 44px; height: 44px;
