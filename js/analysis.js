@@ -5,45 +5,14 @@ import { calculateTrendStats, getBoardStateStats, runNeighbourAnalysis as runSha
 import * as config from './config.js';
 import * as state from './state.js';
 import * as ui from './ui.js';
-import { aiWorker } from './workers.js';
 import { calculatePocketDistance } from './shared-logic.js';
 import { apiContext } from './api/apiContextManager.js';
 
 
+// Spins looked back over when checking for a repeat or neighbour hit
+const RECENT_SPIN_WINDOW = 8;
+
 // --- ANALYSIS FUNCTIONS ---
-
-/**
- * Asynchronously gets a prediction from the AI worker.
- * NOW RETURNS THE FULL OBJECT INCLUDING aiExplanation
- * @param {Array} history - The current history to send for prediction.
- * @returns {Promise<object|null>} A promise that resolves with the prediction data (including aiExplanation) or null.
- */
-export function getAiPrediction(history) {
-    if (!state.isAiReady || !aiWorker) {
-        return Promise.resolve(null);
-    }
-
-    return new Promise((resolve) => {
-        const timeout = 1000;
-
-        const timer = setTimeout(() => {
-            aiWorker.removeEventListener('message', tempListener);
-            console.warn('AI prediction timed out.');
-            resolve(null);
-        }, timeout);
-
-        const tempListener = (event) => {
-            if (event.data.type === 'predictionResult') {
-                clearTimeout(timer);
-                aiWorker.removeEventListener('message', tempListener);
-                resolve(event.data.probabilities);
-            }
-        };
-
-        aiWorker.addEventListener('message', tempListener);
-        aiWorker.postMessage({ type: 'predict', payload: { history } });
-    });
-}
 
 
 export function labelHistoryFailures(sortedHistory) {
@@ -214,7 +183,7 @@ export function analyzeFactorShift(history, strategyConfig) {
 /**
  * Detects if the winning number is a repeat of a number in the recent history.
  */
-export function isRepeatNumber(winningNumber, history, recentHistoryLength = config.AI_CONFIG.sequenceLength) {
+export function isRepeatNumber(winningNumber, history, recentHistoryLength = RECENT_SPIN_WINDOW) {
     if (history.length === 0) return false;
     const relevantHistory = history
         .filter(item => item.winningNumber !== null)
@@ -227,7 +196,7 @@ export function isRepeatNumber(winningNumber, history, recentHistoryLength = con
 /**
  * Detects if the winning number is a neighbor of a number in the recent history.
  */
-export function isNeighborHit(winningNumber, history, recentHistoryLength = config.AI_CONFIG.sequenceLength, rouletteWheel = config.rouletteWheel, neighborDistance = 1) {
+export function isNeighborHit(winningNumber, history, recentHistoryLength = RECENT_SPIN_WINDOW, rouletteWheel = config.rouletteWheel, neighborDistance = 1) {
     if (history.length === 0) return false;
     const relevantHistory = history
         .filter(item => item.winningNumber !== null)
@@ -285,16 +254,13 @@ export async function runAllAnalyses(winningNumber = null) {
         console.log(`ANALYSIS: runAllAnalyses found pending item ID: ${lastPendingItem.id}.`);
 
         const lastWinning = state.confirmedWinsLog.length > 0 ? state.confirmedWinsLog[state.confirmedWinsLog.length - 1] : null;
-        const aiPredictionData = await getAiPrediction(state.history); 
 
         const recommendationForPendingItem = getRecommendation({
             trendStats, boardStats, neighbourScores, inputNum1: lastPendingItem.num1, inputNum2: lastPendingItem.num2,
             isForWeightUpdate: false, 
-            aiPredictionData, 
             currentAdaptiveInfluences: state.adaptiveFactorInfluences,
             lastWinningNumber: lastWinning, useProximityBoostBool: state.useProximityBoost, useWeightedZoneBool: state.useWeightedZone,
             useNeighbourFocusBool: state.useNeighbourFocus, 
-            isAiReadyBool: state.isAiReady, 
             useTrendConfirmationBool: state.useTrendConfirmation,
             useAdaptivePlayBool: state.useAdaptivePlay, 
             useLessStrictBool: state.useLessStrict,
@@ -333,154 +299,6 @@ export function updateActivePredictionTypes() {
     state.setActivePredictionTypes(newActiveTypes);
     
     ui.updateRouletteLegend();
-    
-    if (aiWorker) {
-        aiWorker.postMessage({ 
-            type: 'update_config', 
-            payload: { 
-                terminalMapping: config.terminalMapping,
-                rouletteWheel: config.rouletteWheel
-            } 
-        });
-    }
-}
-
-/**
- * NEW: Handles training from stored history (replaces old handleHistoricalAnalysis)
- * Uses confirmedWinsLog from state instead of input fields
- */
-export async function handleTrainFromHistory() {
-    console.log("handleTrainFromHistory: Function started.");
-    
-    // Log training start
-    ui.addTrainingLogEntry('info', '=== Training Started ===');
-    
-    // Get confirmed spins from history (these are already stored in chronological order oldest→newest)
-    const confirmedSpins = state.confirmedWinsLog;
-    const totalHistoryItems = state.history.length;
-    const confirmedCount = confirmedSpins.length;
-    
-    // Log data source info
-    const hasApiContext = apiContext.getContextId() !== null;
-    const dataSource = hasApiContext ? `History (API: ${apiContext.getContextId()})` : 'History (Manual + API merged)';
-    ui.addTrainingLogEntry('data', `Source: ${dataSource}`);
-    ui.addTrainingLogEntry('data', `Total history items: ${totalHistoryItems}`);
-    ui.addTrainingLogEntry('data', `Confirmed spins available: ${confirmedCount}`);
-    
-    // Validate we have enough spins
-    if (confirmedCount < 3) {
-        const errorMsg = `Need at least 3 confirmed spins to train. Current: ${confirmedCount}`;
-        ui.addTrainingLogEntry('error', errorMsg);
-        ui.updateAiStatus(`AI Model: ${errorMsg}`);
-        console.warn("handleTrainFromHistory: Not enough confirmed spins.");
-        return;
-    }
-    
-    // Validate all spins are valid roulette numbers
-    const invalidSpins = confirmedSpins.filter(n => isNaN(n) || n < 0 || n > 36);
-    if (invalidSpins.length > 0) {
-        const errorMsg = `Invalid spin values detected: ${invalidSpins.join(', ')}`;
-        ui.addTrainingLogEntry('error', errorMsg);
-        ui.updateAiStatus(`AI Model: Training failed - invalid data`);
-        console.error("handleTrainFromHistory: Invalid spin values:", invalidSpins);
-        return;
-    }
-    
-    // Log order verification
-    // confirmedWinsLog should already be oldest→newest (sorted by history item id)
-    const first5 = confirmedSpins.slice(0, 5);
-    const last5 = confirmedSpins.slice(-5).reverse();
-    
-    ui.addTrainingLogEntry('data', `First 5 spins (oldest): [${first5.join(', ')}]`);
-    ui.addTrainingLogEntry('data', `Last 5 spins (newest): [${last5.join(', ')}]`);
-    
-    // Order verification against API context if available
-    const apiSpins = apiContext.getContextSpins();
-    if (apiSpins.length > 0) {
-        const apiNewest = apiSpins[0]; // API stores newest first
-        const historyNewest = confirmedSpins[confirmedSpins.length - 1];
-        
-        if (apiNewest === historyNewest) {
-            ui.addTrainingLogEntry('success', `Order check: PASS (newest spin matches API: ${historyNewest})`);
-        } else {
-            ui.addTrainingLogEntry('warning', `Order check: MISMATCH - History newest: ${historyNewest}, API newest: ${apiNewest}`);
-        }
-    } else {
-        ui.addTrainingLogEntry('info', 'Order check: N/A (no API context for comparison)');
-    }
-    
-    ui.addTrainingLogEntry('info', 'Processing and simulating history...');
-    ui.updateAiStatus('AI Model: Processing history...');
-    
-    // Preserve current pending item
-    let currentLivePendingItem = null;
-    if (state.currentPendingCalculationId) {
-        currentLivePendingItem = state.history.find(item => item.id === state.currentPendingCalculationId);
-        if (currentLivePendingItem && currentLivePendingItem.status === 'pending' && currentLivePendingItem.winningNumber === null) {
-            console.log(`handleTrainFromHistory: Preserving current pending item ID: ${currentLivePendingItem.id}`);
-        } else {
-            currentLivePendingItem = null;
-            state.setCurrentPendingCalculationId(null);
-        }
-    }
-
-    // CRITICAL: Ensure activePredictionTypes reflects current useAdvancedCalculations setting before simulation
-    updateActivePredictionTypes();
-
-    // The confirmedSpins are already in chronological order (oldest→newest)
-    // Run simulation on them
-    const simulatedHistory = runSimulationOnHistory(confirmedSpins);
-    ui.addTrainingLogEntry('info', `Simulation complete: ${simulatedHistory.length} entries generated`);
-
-    // Re-add preserved pending item
-    if (currentLivePendingItem) {
-        const newPendingCopy = { ...currentLivePendingItem };
-        simulatedHistory.push(newPendingCopy);
-        state.setCurrentPendingCalculationId(newPendingCopy.id);
-        console.log(`handleTrainFromHistory: Re-added preserved pending item ID: ${newPendingCopy.id}`);
-    } else {
-        state.setCurrentPendingCalculationId(null);
-    }
-
-    state.setHistory(simulatedHistory);
-    state.setConfirmedWinsLog(simulatedHistory.filter(item => item.winningNumber !== null).map(item => item.winningNumber));
-    labelHistoryFailures(state.history.slice().sort((a, b) => a.id - b.id));
-
-    await runAllAnalyses();
-    ui.renderHistory();
-    ui.updateMainRecommendationDisplay();
-    
-    // Check if we have enough for AI training
-    const successfulHistoryCount = state.history.filter(item => item.status === 'success').length;
-    ui.addTrainingLogEntry('data', `Successful predictions in history: ${successfulHistoryCount}`);
-    
-    if (successfulHistoryCount >= config.AI_CONFIG.trainingMinHistory) {
-        state.setIsAiReady(false);
-        ui.updateAiStatus('AI Model: Training...');
-        ui.addTrainingLogEntry('info', 'AI training started...');
-        
-        const trendStats = calculateTrendStats(state.history, config.STRATEGY_CONFIG, state.activePredictionTypes, config.allPredictionTypes, config.terminalMapping, config.rouletteWheel); 
-        aiWorker.postMessage({ 
-            type: 'train', 
-            payload: { 
-                history: state.history,
-                historicalStreakData: trendStats.streakData,
-                terminalMapping: config.terminalMapping,
-                rouletteWheel: config.rouletteWheel
-            } 
-        });
-        
-        // Note: Training completion is handled by aiWorker.onmessage in workers.js
-        // We'll add a log entry when the AI status changes to "Ready"
-    } else {
-        const msg = `Need ${config.AI_CONFIG.trainingMinHistory} successful predictions to train AI. Current: ${successfulHistoryCount}`;
-        state.setIsAiReady(false);
-        ui.updateAiStatus(`AI Model: ${msg}`);
-        ui.addTrainingLogEntry('warning', msg);
-    }
-    
-    ui.addTrainingLogEntry('success', `Analysis complete. Processed ${state.history.length} entries.`);
-    console.log("handleTrainFromHistory: Completed.");
 }
 
 export async function handleStrategyChange() {
@@ -534,41 +352,3 @@ export async function handleStrategyChange() {
     console.log("handleStrategyChange: UI updated based on strategy change.");
 }
 
-export function trainAiOnLoad() {
-    if (!aiWorker || !state.isAiReady) {
-        return;
-    }
-
-    const successfulHistoryCount = state.history.filter(item => item.status === 'success').length;
-
-    if (successfulHistoryCount < config.AI_CONFIG.trainingMinHistory) {
-        state.setIsAiReady(false);
-        ui.updateAiStatus(`AI Model: Need ${config.AI_CONFIG.trainingMinHistory} confirmed spins to train. (Current: ${successfulHistoryCount})`);
-        return;
-    }
-
-    ui.updateAiStatus('AI Model: Re-training with loaded history...');
-    const trendStats = calculateTrendStats(state.history, config.STRATEGY_CONFIG, state.activePredictionTypes, config.allPredictionTypes, config.terminalMapping, config.rouletteWheel); 
-    aiWorker.postMessage({ 
-        type: 'train', 
-        payload: { 
-            history: state.history,
-            historicalStreakData: trendStats.streakData,
-            terminalMapping: config.terminalMapping,
-            rouletteWheel: config.rouletteWheel
-        } 
-    });
-}
-
-export function initializeAi() {
-    if (!aiWorker) return;
-    const savedScaler = localStorage.getItem('roulette-ml-scaler');
-    aiWorker.postMessage({
-        type: 'init',
-        payload: {
-            scaler: savedScaler,
-            terminalMapping: config.terminalMapping,
-            rouletteWheel: config.rouletteWheel
-        }
-    });
-}

@@ -310,6 +310,29 @@ strong { font-weight: 600; }
 .auto-mode-note { display: none; font-size: 13px; color: var(--win); }
 .is-auto-mode .auto-mode-note { display: block; }
 
+/* Winning number box docked to the bottom of the window when its place scrolls away */
+.result-entry.is-docked {
+    position: fixed;
+    z-index: 50;
+    left: var(--dock-left, 12px);
+    width: var(--dock-width, calc(100% - 24px));
+    bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    gap: 6px 14px;
+    padding: 10px 12px 10px 16px;
+    background: var(--felt-raised);
+    border: 1px solid var(--line-strong);
+    border-radius: var(--r-region);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+    animation: dock-in 180ms ease-out;
+}
+.result-entry.is-docked .well-label { color: var(--chalk); font-weight: 600; }
+.result-entry.is-docked .well-input-result { font-size: 30px; padding: 4px 12px; }
+.result-entry.is-docked .auto-mode-note { display: none; }
+@keyframes dock-in { from { transform: translateY(12px); opacity: 0; } }
+body.has-docked-result { padding-bottom: 96px; }
+
 /* Wheel */
 .wheel { display: grid; gap: 10px; justify-items: center; }
 .wheel-svg { width: 100%; max-width: 280px; }
@@ -849,61 +872,7 @@ strong { font-weight: 600; }
 .chip-list li { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--chalk-dim); }
 .chip-list .empty { padding: 0; }
 
-/* AI and optimizer */
-.disclosure-head {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    margin-top: 16px;
-    padding-top: 12px;
-    border-top: 1px solid var(--line);
-    font-size: 14px;
-    font-weight: 600;
-}
-.training-log-content,
-.optimizer-debug-content { display: none; margin-top: 10px; }
-.training-log-content.open,
-.optimizer-debug-content.open { display: block; }
-.disclosure-tools { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
-.training-log-list {
-    max-height: 280px;
-    overflow-y: auto;
-    display: grid;
-    gap: 2px;
-    font-size: 12px;
-    font-variant-numeric: tabular-nums;
-}
-.training-log-entry { padding: 5px 8px; border-left: 2px solid var(--line); color: var(--chalk-dim); }
-.training-log-entry .log-time { color: var(--chalk-dim); opacity: 0.8; margin-right: 6px; }
-.training-log-entry.success { border-left-color: var(--win); color: var(--chalk); }
-.training-log-entry.warning { border-left-color: var(--warn); color: var(--chalk); }
-.training-log-entry.error { border-left-color: var(--loss); color: var(--loss); }
-.training-log-entry.data { border-left-color: #86B6FF; }
-
-.optimization-result {
-    margin-top: 12px;
-    padding: 14px;
-    border: 1px solid var(--line-strong);
-    border-radius: var(--r-control);
-    display: grid;
-    gap: 8px;
-}
-.optimization-result-title { font-weight: 600; }
-.opt-status-title { color: var(--win); font-weight: 600; }
-
-.debug-stat-row {
-    display: flex;
-    justify-content: space-between;
-    gap: 12px;
-    padding: 6px 0;
-    border-bottom: 1px solid var(--line);
-    font-size: 13px;
-}
-.debug-stat-label { color: var(--chalk-dim); }
-.debug-stat-value { font-variant-numeric: tabular-nums; }
-.debug-subhead { margin: 12px 0 4px; font-size: 13px; font-weight: 600; }
-
-/* Small helpers used by HTML strings from shared-logic.js and aiWorker.js */
+/* Small helpers used by HTML strings from shared-logic.js */
 .text-xs { font-size: 12px; }
 .font-bold { font-weight: 700; }
 .text-gray-500 { color: var(--chalk-dim); }
@@ -967,6 +936,9 @@ strong { font-weight: 600; }
     .entry-pair { gap: 8px; }
     .swap-btn { width: 40px; height: 40px; }
     .result-entry-row { grid-template-columns: minmax(0, 1fr); }
+    .result-entry.is-docked { grid-template-columns: minmax(0, 1fr); padding: 10px 12px; }
+    .result-entry.is-docked .well-label { display: none; }
+    .result-entry.is-docked .result-entry-row { grid-template-columns: minmax(0, 1fr) auto; gap: 10px; }
     .reco { grid-template-columns: minmax(0, 1fr); }
     .reco-signal { grid-row: auto; }
     .slider-group { grid-template-columns: minmax(0, 1fr) 72px; }

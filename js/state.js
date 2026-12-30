@@ -4,8 +4,6 @@ import * as config from './config.js';
 // --- Application State ---
 export let history = [];
 export let confirmedWinsLog = [];
-export let isAiReady = false;
-export let bestFoundParams = null;
 export let currentVideoURL = null;
 export let activePredictionTypes = [];
 // NEW: Store the ID of the currently pending calculation
@@ -23,7 +21,6 @@ export let adaptiveFactorInfluences = {
     'Streak': 1.0,
     'Proximity to Last Spin': 1.0,
     'Hot Zone Weighting': 1.0,
-    'High AI Confidence': 1.0,
     'Statistical Trends': 1.0
 };
 
@@ -61,8 +58,6 @@ export function getToggles() {
 // --- State Modifying Functions ---
 export function setHistory(newHistory) { history = newHistory; }
 export function setConfirmedWinsLog(newLog) { confirmedWinsLog = newLog; }
-export function setIsAiReady(value) { isAiReady = value; }
-export function setBestFoundParams(params) { bestFoundParams = params; }
 export function setCurrentVideoURL(url) { currentVideoURL = url; }
 export function setActivePredictionTypes(types) { activePredictionTypes = types; }
 export function setStrategyStates(states) { strategyStates = states; }

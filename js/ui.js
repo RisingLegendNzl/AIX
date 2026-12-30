@@ -5,10 +5,6 @@
 import { 
     dom, 
     initializeDomReferences,
-    addTrainingLogEntry, 
-    clearTrainingLog, 
-    expandTrainingLog, 
-    collapseTrainingLog,
     showPatternAlert,
     hidePatternAlert,
     initDeskTabs
@@ -24,38 +20,23 @@ import {
     renderBoardState, 
     renderStrategyWeights, 
     updateRouletteLegend, 
-    updateOptimizationStatus, 
-    showOptimizationComplete, 
-    showOptimizationStopped, 
-    updateOptimizerDebugPanel,
-    updateAiStatus, 
     updateMainRecommendationDisplay, 
     initializeAdvancedSettingsUI, 
-    toggleParameterSliders,
     getRecommendationDataForDisplay
 } from './ui.cards.js';
 
 // Import event handlers and listener attachment functions
 import { 
     attachMainActionListeners,
-    attachOptimizationButtonListeners,
     attachToggleListeners,
     attachAdvancedSettingsListeners,
-    attachTrainingListeners,
     attachGuideAndInfoListeners
 } from './ui.events.js';
 import { attachApiEventHandlers } from './ui.live.js';
+import { initWinningNumberDock } from './ui.dock.js';
 
 // --- RE-EXPORTS ---
 // Re-export all public functions so external modules can import from ui.js as before
-
-// From ui.helpers.js
-export { 
-    addTrainingLogEntry, 
-    clearTrainingLog, 
-    expandTrainingLog, 
-    collapseTrainingLog 
-};
 
 // From ui.cards.js
 export { 
@@ -67,18 +48,9 @@ export {
     renderBoardState, 
     renderStrategyWeights, 
     updateRouletteLegend, 
-    updateOptimizationStatus, 
-    showOptimizationComplete, 
-    showOptimizationStopped, 
-    updateAiStatus, 
     updateMainRecommendationDisplay, 
-    initializeAdvancedSettingsUI, 
-    toggleParameterSliders,
-    updateOptimizerDebugPanel  // NEW
+    initializeAdvancedSettingsUI
 };
-
-// From ui.events.js
-export { attachOptimizationButtonListeners };
 
 // --- INITIALIZATION ---
 export function initializeUI() {
@@ -91,7 +63,7 @@ export function initializeUI() {
     attachAdvancedSettingsListeners();
     attachGuideAndInfoListeners();
     attachApiEventHandlers();
-    attachTrainingListeners();
     initDeskTabs();
+    initWinningNumberDock();
 }
 

@@ -1,5 +1,5 @@
 // shared-logic.js
-// IMPROVED: AI probability integration, streak normalization, weighted hit zone aggregation
+// Streak normalization, weighted hit zone aggregation
 
 /**
  * NOTE: These functions are designed to be "pure" where possible.
@@ -696,10 +696,10 @@ export function getRecommendation(context) {
     const {
         trendStats, boardStats, neighbourScores,
         inputNum1, inputNum2,
-        isForWeightUpdate = false, aiPredictionData = null,
+        isForWeightUpdate = false,
         currentAdaptiveInfluences, lastWinningNumber,
         useProximityBoostBool, useWeightedZoneBool, useNeighbourFocusBool,
-        isAiReadyBool, useTrendConfirmationBool, useAdaptivePlayBool, useLessStrictBool,
+        useTrendConfirmationBool, useAdaptivePlayBool, useLessStrictBool,
         useTableChangeWarningsBool, rollingPerformance, factorShiftStatus,
         useLowestPocketDistanceBool, 
         useDynamicStrategyBool = false,
@@ -733,8 +733,6 @@ export function getRecommendation(context) {
             weightedZoneBoostApplied: false,
             patternBoostApplied: false, 
             patternBoostMultiplier: 1, 
-            mlProbability: (aiPredictionData && aiPredictionData.groups && aiPredictionData.groups[type.id] !== undefined) ? aiPredictionData.groups[type.id] : 0,
-            mlBoostApplied: false,
             aiLowPocketBoostApplied: false, 
             finalScore: 0,
             primaryDrivingFactor: "N/A",
@@ -742,7 +740,6 @@ export function getRecommendation(context) {
             confluenceBonus: 1.0, 
             reason: [],
             individualScores: {},
-            aiExplanation: null,
             sectorContext: null,
             numberContext: null,
             contextConfidenceModifier: 1.0,
@@ -847,17 +844,6 @@ export function getRecommendation(context) {
             if (details.weightedZoneBoostApplied) details.reason.push('Neighbours');
         }
 
-        // 5. IMPROVED: AI Confidence Score - NOW INTEGRATED INTO SCORING
-        if (isAiReadyBool && details.mlProbability > 0) {
-            const aiWeight = current_STRATEGY_CONFIG.aiScoreWeight || 10;
-            const aiPoints = details.mlProbability * aiWeight;
-            rawScore += aiPoints;
-            details.individualScores['High AI Confidence'] = aiPoints;
-            details.mlBoostApplied = aiPoints > (current_STRATEGY_CONFIG.minAiPointsForReason || 2);
-            details.mlProbabilityDisplay = details.mlProbability;
-            if (details.mlBoostApplied) details.reason.push('AI');
-        }
-
         // 6. Conditional Probability Score
         if (currentHistoryForTrend && currentHistoryForTrend.length > 0) {
             const condProb = calculateConditionalProbability(
@@ -941,10 +927,6 @@ export function getRecommendation(context) {
         details.baseScore = rawHitRatePoints + rawStreakPoints;
         details.primaryDrivingFactor = mostInfluentialFactor;
         details.adaptiveInfluenceUsed = currentAdaptiveInfluences[mostInfluentialFactor] || 1.0;
-
-        if (aiPredictionData && aiPredictionData.aiExplanation) {
-            details.aiExplanation = aiPredictionData.aiExplanation;
-        }
 
         return {
             type: {
@@ -1168,7 +1150,7 @@ export function simulateHistory(spins, opts) {
     const winsLog = [];
     const influences = {
         'Hit Rate': 1.0, 'Streak': 1.0, 'Proximity to Last Spin': 1.0,
-        'Hot Zone Weighting': 1.0, 'High AI Confidence': 1.0, 'Statistical Trends': 1.0
+        'Hot Zone Weighting': 1.0, 'Statistical Trends': 1.0
     };
 
     if (!Array.isArray(spins) || spins.length < 3) return localHistory;
@@ -1189,10 +1171,9 @@ export function simulateHistory(spins, opts) {
 
         const recommendation = getRecommendation({
             trendStats, boardStats, neighbourScores, inputNum1: num1, inputNum2: num2,
-            isForWeightUpdate: false, aiPredictionData: null, currentAdaptiveInfluences: influences,
+            isForWeightUpdate: false, currentAdaptiveInfluences: influences,
             lastWinningNumber: winsLog.length > 0 ? winsLog[winsLog.length - 1] : null,
             ...flags,
-            isAiReadyBool: false,
             rollingPerformance, factorShiftStatus: null,
             isCurrentRepeat: false, isCurrentNeighborHit: false,
             sectorContextProvider: contextProvider,

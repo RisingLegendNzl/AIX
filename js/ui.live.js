@@ -2,10 +2,17 @@
 
 import * as evo from './api/evolutionApi.js';
 import { apiContext } from './api/apiContextManager.js';
-import { dom, addTrainingLogEntry, updateApiLiveButtonState, updateHistoricalDataIndicator, getRouletteNumberColor } from './ui.helpers.js';
+import { dom, updateApiLiveButtonState, updateHistoricalDataIndicator, getRouletteNumberColor } from './ui.helpers.js';
 import { handleSubmitResult, handleNewCalculation, loadApiHistoryIntoApp } from './ui.events.js';
 import { renderHistory } from './ui.cards.js';
 import * as state from './state.js';
+
+
+// Live-feed events go to the browser console (the on-screen status line shows the current state)
+function logEvent(level, message) {
+    const method = level === 'error' ? 'error' : level === 'warning' ? 'warn' : 'log';
+    console[method](`[live] ${message}`);
+}
 
 const SELECTED_TABLE_KEY = 'aixSelectedTable';
 
@@ -276,11 +283,11 @@ async function loadTables() {
             ? `${open} tables open. ${tableName(selectedTable())} selected.`
             : `${open} tables open. Choose one to follow.`);
         if (meta.error) {
-            addTrainingLogEntry('warning', `Plan details unavailable: ${evo.describeError(meta.error)}`);
+            logEvent('warning', `Plan details unavailable: ${evo.describeError(meta.error)}`);
         }
     } catch (error) {
         setStatus(evo.describeError(error), 'error');
-        addTrainingLogEntry('error', `Loading tables failed: ${evo.describeError(error)}`);
+        logEvent('error', `Loading tables failed: ${evo.describeError(error)}`);
     } finally {
         if (button) { button.disabled = false; button.removeAttribute('aria-busy'); }
         updateControls();
@@ -307,7 +314,7 @@ function selectTable(tableId) {
     const focusTarget = dom.apiTableBoard?.querySelector(`[data-table-id="${CSS.escape(tableId)}"]`);
     if (focusTarget) focusTarget.focus();
 
-    if (wasLive) addTrainingLogEntry('info', `Switched to ${tableName(tableId)}; live mode stopped`);
+    if (wasLive) logEvent('info', `Switched to ${tableName(tableId)}; live mode stopped`);
     primeFromTable();
 }
 
@@ -431,28 +438,28 @@ async function loadHistory() {
         apiContext.markLatestRound(result.rounds[0]);
         updateHistoricalDataIndicator(apiContext.getDataSourceStatus());
 
-        addTrainingLogEntry('info', `History: ${label} from ${tableName(table)} (${result.pages} ${result.pages === 1 ? 'request' : 'requests'})`);
+        logEvent('info', `History: ${label} from ${tableName(table)} (${result.pages} ${result.pages === 1 ? 'request' : 'requests'})`);
         if (stats.gaps > 0) {
-            addTrainingLogEntry('warning', `${stats.gaps} ${stats.gaps === 1 ? 'gap' : 'gaps'} in the feed; streaks restart after each one`);
+            logEvent('warning', `${stats.gaps} ${stats.gaps === 1 ? 'gap' : 'gaps'} in the feed; streaks restart after each one`);
         }
         if (stats.backfilled > 0) {
-            addTrainingLogEntry('data', `${formatCount(stats.backfilled)} rounds were recovered after the fact (backfilled)`);
+            logEvent('data', `${formatCount(stats.backfilled)} rounds were recovered after the fact (backfilled)`);
         }
         if (result.reachedWindowEdge && Number.isFinite(maxRounds)) {
-            addTrainingLogEntry('info', 'Reached the start of your plan\'s history window');
+            logEvent('info', 'Reached the start of your plan\'s history window');
         }
 
         // Replay only the newest unbroken stretch into the app's history
         const { spins, truncatedByGap } = evo.latestContinuousSpins(result.items, replayCount);
         if (truncatedByGap) {
-            addTrainingLogEntry('warning', `Replayed ${spins.length} rounds: the feed has a gap before that`);
+            logEvent('warning', `Replayed ${spins.length} rounds: the feed has a gap before that`);
         }
         await loadApiHistoryIntoApp(spins, tableName(table));
         renderPlanSummary();
         renderPollInfo();
     } catch (error) {
         setStatus(evo.describeError(error), 'error');
-        addTrainingLogEntry('error', `History load failed: ${evo.describeError(error)}`);
+        logEvent('error', `History load failed: ${evo.describeError(error)}`);
     } finally {
         if (button) { button.disabled = false; button.removeAttribute('aria-busy'); }
         updateControls();
@@ -534,7 +541,7 @@ function startLive() {
                     setStatus(`${evo.describeError(status.error)} Retrying in ${evo.formatInterval(status.retryInMs)}.`, 'warning');
                     break;
                 case 'missed':
-                    addTrainingLogEntry('warning', status.reason === 'gap'
+                    logEvent('warning', status.reason === 'gap'
                         ? 'The feed has a gap: some spins are missing from the record'
                         : 'Some spins between checks could not be recovered');
                     break;
@@ -542,9 +549,9 @@ function startLive() {
                     updateApiLiveButtonState(false);
                     renderLivePill('stopped');
                     setStatus(evo.describeError(status.error), 'error');
-                    addTrainingLogEntry('error', `Live mode stopped: ${evo.describeError(status.error)}`);
+                    logEvent('error', `Live mode stopped: ${evo.describeError(status.error)}`);
                     if (status.error?.renew) {
-                        addTrainingLogEntry('info', `Renew at ${status.error.renew}`);
+                        logEvent('info', `Renew at ${status.error.renew}`);
                     }
                     break;
             }

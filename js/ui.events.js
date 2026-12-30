@@ -4,10 +4,9 @@
 import { getHitZone, calculateTrendStats, getBoardStateStats, calculatePocketDistance, runNeighbourAnalysis as runSharedNeighbourAnalysis, getRecommendation, evaluateCalculationStatus, simulateHistory } from './shared-logic.js';
 import * as config from './config.js';
 import * as state from './state.js';
-import { aiWorker, optimizationWorker } from './workers.js';
 import * as analysis from './analysis.js';
 import { apiContext } from './api/apiContextManager.js';
-import { dom, toggleGuide, hidePatternAlert, updateApiLiveButtonState, addTrainingLogEntry, clearTrainingLog, toggleTrainingLog, updateHistoricalDataIndicator } from './ui.helpers.js';
+import { dom, toggleGuide, hidePatternAlert, updateApiLiveButtonState, updateHistoricalDataIndicator } from './ui.helpers.js';
 import { 
     updateAllTogglesUI, 
     updateWinLossCounter, 
@@ -17,14 +16,8 @@ import {
     renderBoardState, 
     renderStrategyWeights, 
     updateRouletteLegend, 
-    updateOptimizationStatus, 
-    showOptimizationComplete, 
-    showOptimizationStopped, 
-    updateOptimizerDebugPanel,
-    updateAiStatus, 
     updateMainRecommendationDisplay, 
     initializeAdvancedSettingsUI, 
-    toggleParameterSliders,
     getRecommendationDataForDisplay
 } from './ui.cards.js';
 
@@ -193,15 +186,6 @@ export async function handleSubmitResult(isAutoCall = false) {
     console.log(`handleSubmitResult: Item ID ${lastPendingForSubmission.id} resolved to status: ${lastPendingForSubmission.status}`);
 
 
-// NEW: Send result to AI worker for ensemble accuracy tracking
-if (aiWorker && lastPendingForSubmission.hitTypes) {
-    aiWorker.postMessage({
-        type: 'record_result',
-        payload: {
-            hitTypes: lastPendingForSubmission.hitTypes
-        }
-    });
-}
 
 
     state.setCurrentPendingCalculationId(null);
@@ -256,12 +240,6 @@ if (aiWorker && lastPendingForSubmission.hitTypes) {
     }
 
     analysis.labelHistoryFailures(state.history.slice().sort((a, b) => a.id - b.id));
-
-    // AI training check
-    const confirmedCount = state.history.filter(item => item.winningNumber !== null && item.status !== 'pending').length;
-    if (confirmedCount >= config.AI_CONFIG.trainingMinHistory && !state.isAiReady) {
-        analysis.initializeAi();
-    }
 
     analysis.runAllAnalyses(winningNumber);
     renderHistory();
@@ -359,7 +337,6 @@ export async function loadApiHistoryIntoApp(spins, tableName) {
     }, 50);
     
     dom.apiStatusMessage.textContent = `Loaded ${simulatedHistory.length} items from ${tableName}.`;
-    addTrainingLogEntry('info', `API History loaded: ${spins.length} spins from ${tableName}`);
 }
 
 export function attachMainActionListeners() {
@@ -416,7 +393,6 @@ export function attachMainActionListeners() {
                 'Streak': 1.0,
                 'Proximity to Last Spin': 1.0,
                 'Hot Zone Weighting': 1.0,
-                'High AI Confidence': 1.0,
                 'Statistical Trends': 1.0
             });
             state.setStrategyStates({
@@ -445,188 +421,6 @@ export function attachMainActionListeners() {
             handleSubmitResult();
         }
     });
-}
-
-export function attachOptimizationButtonListeners() {
-    // FIX: Worker handler for optimization progress/completion/stopped/error
-    // Previously this was missing 'stopped' and 'error' handlers
-    optimizationWorker.onmessage = function (e) {
-        const { type, payload } = e.data;
-        
-        switch (type) {
-            case 'progress':
-                const totalVariations = payload.maxGenerations * payload.populationSize;
-                const progressHtml = `
-                    Evolving... Gen: <strong>${payload.generation}/${payload.maxGenerations}</strong>
-                    <br>Processed: <strong>${payload.processedCount} / ${totalVariations}</strong>
-                    <br>Best W/L Ratio: <strong>${payload.bestFitness}</strong>
-                `;
-                updateOptimizationStatus(progressHtml);
-                state.setBestFoundParams(payload);
-                if (payload.debugMetrics) {
-                    updateOptimizerDebugPanel(payload.debugMetrics);
-                }
-                break;
-                
-            case 'complete':
-                showOptimizationComplete(payload);
-                state.setBestFoundParams(payload);
-                if (payload.debugMetrics) {
-                    updateOptimizerDebugPanel(payload.debugMetrics);
-                }
-                break;
-                
-            case 'stopped':
-                // FIX: This case was missing - now properly handles stop
-                showOptimizationStopped();
-                console.log("Optimization stopped by worker.");
-                break;
-                
-            case 'error':
-                // FIX: This case was missing - now properly handles errors
-                const errorHtml = `<span style="color: #ef4444;"><strong>Error:</strong> ${payload.message}</span>`;
-                updateOptimizationStatus(errorHtml);
-                showOptimizationStopped();
-                console.error("Optimization error:", payload.message);
-                break;
-                
-            default:
-                console.warn("Unknown message type from optimization worker:", type);
-        }
-    };
-
-    if (dom.startOptimizationButton) {
-        dom.startOptimizationButton.addEventListener('click', () => {
-            console.log("Start Optimization button clicked.");
-            if (state.history.length < 20) {
-                updateOptimizationStatus('Error: Need at least 20 history items.');
-                return;
-            }
-            updateOptimizationStatus('Starting optimization...');
-            dom.optimizationResult.classList.add('hidden');
-            toggleParameterSliders(false);
-            dom.startOptimizationButton.disabled = true;
-            dom.stopOptimizationButton.disabled = false;
-
-            const togglesForWorker = state.getToggles();
-
-            optimizationWorker.postMessage({
-                type: 'start',
-                payload: {
-                    history: state.history,
-                    terminalMapping: config.terminalMapping,
-                    rouletteWheel: config.rouletteWheel,
-                    GA_CONFIG: config.GA_CONFIG,
-                    toggles: togglesForWorker,
-                    optimizeCategories: {
-                        coreStrategy: dom.optimizeCoreStrategyToggle.checked,
-                        adaptiveRates: dom.optimizeAdaptiveRatesToggle.checked
-                    }
-                }
-            });
-        });
-    }
-
-    if (dom.stopOptimizationButton) {
-        dom.stopOptimizationButton.addEventListener('click', () => {
-            console.log("Stop Optimization button clicked.");
-            optimizationWorker.postMessage({ type: 'stop' });
-            // Immediately update UI to show stopping state
-            updateOptimizationStatus('Stopping optimization...');
-        });
-    }
-
-    if (dom.applyBestParamsButton) {
-        dom.applyBestParamsButton.addEventListener('click', () => {
-            console.log("Apply Best Params button clicked.");
-            const bestFoundParams = state.bestFoundParams;
-            // FIX: The payload uses 'bestIndividual' not 'params', and 'togglesUsed' not 'toggles'
-            if (bestFoundParams && bestFoundParams.bestIndividual) {
-                const params = bestFoundParams.bestIndividual;
-                const toggles = bestFoundParams.togglesUsed;
-                
-                Object.assign(config.STRATEGY_CONFIG, {
-                    learningRate_success: params.learningRate_success,
-                    learningRate_failure: params.learningRate_failure,
-                    maxWeight: params.maxWeight,
-                    minWeight: params.minWeight,
-                    decayFactor: params.decayFactor,
-                    patternMinAttempts: params.patternMinAttempts,
-                    patternSuccessThreshold: params.patternSuccessThreshold,
-                    triggerMinAttempts: params.triggerMinAttempts,
-                    triggerSuccessThreshold: params.triggerSuccessThreshold,
-                    hitRateThreshold: params.hitRateThreshold,
-                    hitRateMultiplier: params.hitRateMultiplier,
-                    streakMultiplier: params.streakMultiplier,
-                    maxStreakPoints: params.maxStreakPoints,
-                    proximityMaxDistance: params.proximityMaxDistance,
-                    proximityMultiplier: params.proximityMultiplier,
-                    neighbourMultiplier: params.neighbourMultiplier,
-                    maxNeighbourPoints: params.maxNeighbourPoints,
-                    aiConfidenceMultiplier: params.aiConfidenceMultiplier,
-                    minAiPointsForReason: params.minAiPointsForReason,
-                    ADAPTIVE_STRONG_PLAY_THRESHOLD: params.ADAPTIVE_STRONG_PLAY_THRESHOLD,
-                    ADAPTIVE_PLAY_THRESHOLD: params.ADAPTIVE_PLAY_THRESHOLD,
-                    SIMPLE_PLAY_THRESHOLD: params.SIMPLE_PLAY_THRESHOLD,
-                    LESS_STRICT_STRONG_PLAY_THRESHOLD: params.LESS_STRICT_STRONG_PLAY_THRESHOLD,
-                    LESS_STRICT_PLAY_THRESHOLD: params.LESS_STRICT_PLAY_THRESHOLD,
-                    LESS_STRICT_HIGH_HIT_RATE_THRESHOLD: params.LESS_STRICT_HIGH_HIT_RATE_THRESHOLD,
-                    LESS_STRICT_MIN_STREAK: params.LESS_STRICT_MIN_STREAK,
-                    MIN_TREND_HISTORY_FOR_CONFIRMATION: params.MIN_TREND_HISTORY_FOR_CONFIRMATION,
-                    WARNING_ROLLING_WINDOW_SIZE: params.WARNING_ROLLING_WINDOW_SIZE,
-                    WARNING_MIN_PLAYS_FOR_EVAL: params.WARNING_MIN_PLAYS_FOR_EVAL,
-                    WARNING_LOSS_STREAK_THRESHOLD: params.WARNING_LOSS_STREAK_THRESHOLD,
-                    WARNING_ROLLING_WIN_RATE_THRESHOLD: params.WARNING_ROLLING_WIN_RATE_THRESHOLD,
-                    DEFAULT_AVERAGE_WIN_RATE: params.DEFAULT_AVERAGE_WIN_RATE,
-                    LOW_POCKET_DISTANCE_BOOST_MULTIPLIER: params.LOW_POCKET_DISTANCE_BOOST_MULTIPLIER,
-                    HIGH_POCKET_DISTANCE_SUPPRESS_MULTIPLIER: params.HIGH_POCKET_DISTANCE_SUPPRESS_MULTIPLIER,
-                    WARNING_FACTOR_SHIFT_WINDOW_SIZE: params.WARNING_FACTOR_SHIFT_WINDOW_SIZE,
-                    WARNING_FACTOR_SHIFT_DIVERSITY_THRESHOLD: params.WARNING_FACTOR_SHIFT_DIVERSITY_THRESHOLD,
-                    WARNING_FACTOR_SHIFT_MIN_DOMINANCE_PERCENT: params.WARNING_FACTOR_SHIFT_MIN_DOMINANCE_PERCENT
-                });
-                Object.assign(config.ADAPTIVE_LEARNING_RATES, {
-                    SUCCESS: params.adaptiveSuccessRate,
-                    FAILURE: params.adaptiveFailureRate,
-                    MIN_INFLUENCE: params.minAdaptiveInfluence,
-                    MAX_INFLUENCE: params.maxAdaptiveInfluence,
-                    FORGET_FACTOR: params.FORGET_FACTOR,
-                    CONFIDENCE_WEIGHTING_MULTIPLIER: params.CONFIDENCE_WEIGHTING_MULTIPLIER,
-                    CONFIDENCE_WEIGHTING_MIN_THRESHOLD: params.CONFIDENCE_WEIGHTING_MIN_THRESHOLD
-                });
-
-                if (toggles) {
-                    state.setToggles(toggles);
-                    updateAllTogglesUI();
-                    analysis.updateActivePredictionTypes();
-                }
-
-                initializeAdvancedSettingsUI();
-                updateOptimizationStatus('Best parameters applied!');
-                analysis.handleStrategyChange();
-                hidePatternAlert();
-                updateMainRecommendationDisplay();
-            } else {
-                console.warn("Apply Best Params: No bestIndividual found in bestFoundParams.", bestFoundParams);
-                updateOptimizationStatus('Error: No optimization results to apply.');
-            }
-            console.log("Apply Best Params: Settings applied and UI updated.");
-        });
-    }
-
-    // Debug panel toggle
-    if (dom.optimizerDebugToggle || dom.optimizerDebugHeader) {
-        const toggleElement = dom.optimizerDebugToggle || dom.optimizerDebugHeader;
-        toggleElement.addEventListener('click', () => {
-            if (dom.optimizerDebugContent) {
-                dom.optimizerDebugContent.classList.toggle('open');
-                if (dom.optimizerDebugToggle) {
-                    const isOpen = dom.optimizerDebugContent.classList.contains('open');
-                    dom.optimizerDebugToggle.textContent = isOpen ? 'Hide details' : 'Show details';
-                    dom.optimizerDebugToggle.setAttribute('aria-expanded', String(isOpen));
-                }
-            }
-        });
-    }
 }
 
 export function attachToggleListeners() {
@@ -678,31 +472,6 @@ export function attachAdvancedSettingsListeners() {
     dom.saveParametersButton.addEventListener('click', saveParametersToFile);
     dom.loadParametersInput.addEventListener('change', loadParametersFromFile);
 
-    dom.optimizeCoreStrategyToggle.addEventListener('change', () => toggleParameterSliders(true));
-    dom.optimizeAdaptiveRatesToggle.addEventListener('change', () => toggleParameterSliders(true));
-}
-
-export function attachTrainingListeners() {
-    // Train AI button handler
-    if (dom.trainAiButton) {
-        dom.trainAiButton.addEventListener('click', () => {
-            analysis.handleTrainFromHistory();
-        });
-    }
-    
-    // Training log toggle
-    if (dom.trainingLogToggle || dom.trainingLogHeader) {
-        const toggleElement = dom.trainingLogToggle || dom.trainingLogHeader;
-        toggleElement.addEventListener('click', toggleTrainingLog);
-    }
-    
-    // Clear training log button
-    if (dom.clearTrainingLogButton) {
-        dom.clearTrainingLogButton.addEventListener('click', () => {
-            clearTrainingLog();
-            addTrainingLogEntry('info', 'Log cleared');
-        });
-    }
 }
 
 export function attachGuideAndInfoListeners() {

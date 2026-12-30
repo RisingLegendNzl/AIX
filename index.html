@@ -177,7 +177,6 @@
         <div class="desk-tabs" role="tablist" aria-label="Strategy desk">
             <button class="desk-tab" role="tab" id="tab-strategies" aria-controls="panel-strategies" aria-selected="true" type="button">Strategies</button>
             <button class="desk-tab" role="tab" id="tab-analysis" aria-controls="panel-analysis" aria-selected="false" tabindex="-1" type="button">Analysis</button>
-            <button class="desk-tab" role="tab" id="tab-ai" aria-controls="panel-ai" aria-selected="false" tabindex="-1" type="button">AI and optimizer</button>
             <button class="desk-tab" role="tab" id="tab-parameters" aria-controls="panel-parameters" aria-selected="false" tabindex="-1" type="button">Parameters</button>
         </div>
 
@@ -293,68 +292,11 @@
             </div>
         </div>
 
-        <!-- AI and optimizer -->
-        <div class="desk-panel" role="tabpanel" id="panel-ai" aria-labelledby="tab-ai" hidden>
-            <div class="desk-columns">
-                <section class="region" aria-labelledby="aiTrainingTitle">
-                    <div class="region-head">
-                        <h2 id="aiTrainingTitle">AI training</h2>
-                        <button id="trainAiButton" class="btn btn-secondary btn-small" type="button">Analyse and train</button>
-                    </div>
-                    <p class="fine-print">Trains the model on the spins stored in your history.</p>
-                    <p id="aiModelStatus" class="status-line" role="status" aria-live="polite"></p>
-
-                    <div id="trainingLogHeader" class="disclosure-head">
-                        <span>Training log</span>
-                        <button id="trainingLogToggle" class="link-btn" type="button" aria-controls="trainingLogContent">Show log</button>
-                    </div>
-                    <div id="trainingLogContent" class="training-log-content">
-                        <div class="disclosure-tools">
-                            <span class="fine-print">Newest first, up to 200 entries</span>
-                            <button id="clearTrainingLogButton" class="link-btn link-btn-danger" type="button">Clear log</button>
-                        </div>
-                        <div id="trainingLogList" class="training-log-list">
-                            <p class="empty">No log entries yet.</p>
-                        </div>
-                    </div>
-                </section>
-
-                <section class="region" aria-labelledby="optimizerTitle">
-                    <div class="region-head"><h2 id="optimizerTitle">Parameter optimizer</h2></div>
-                    <p class="fine-print">Runs simulations with a genetic algorithm to find the parameter settings with the best win/loss ratio on your history. This is heavy work and can take a while.</p>
-                    <div class="button-row">
-                        <button id="startOptimizationButton" class="btn btn-primary" type="button">Start optimizing</button>
-                        <button id="stopOptimizationButton" class="btn btn-danger" type="button" disabled>Stop</button>
-                    </div>
-                    <div id="optimizationStatus" class="status-line" role="status" aria-live="polite"></div>
-                    <div id="optimizationResult" class="optimization-result hidden">
-                        <p class="optimization-result-title">Optimization finished</p>
-                        <p>Result: <span id="bestFitnessResult"></span></p>
-                        <button id="applyBestParamsButton" class="btn btn-secondary btn-block" type="button">Apply these settings</button>
-                    </div>
-
-                    <div id="optimizerDebugHeader" class="disclosure-head">
-                        <span>Run details</span>
-                        <button id="optimizerDebugToggle" class="link-btn" type="button" aria-controls="optimizerDebugContent">Show details</button>
-                    </div>
-                    <div id="optimizerDebugContent" class="optimizer-debug-content">
-                        <div id="optimizerDebugData">
-                            <p class="empty">Start optimizing to see run details.</p>
-                        </div>
-                    </div>
-                </section>
-            </div>
-        </div>
-
         <!-- Parameters -->
         <div class="desk-panel" role="tabpanel" id="panel-parameters" aria-labelledby="tab-parameters" hidden>
             <div id="advancedSettingsContent" class="parameters">
-                <section class="region" aria-labelledby="optCategoriesTitle">
-                    <div class="region-head"><h2 id="optCategoriesTitle">What the optimizer may change</h2></div>
-                    <div class="toggle-list">
-                        <label class="toggle-label"><span class="toggle-title">Core strategy parameters</span><input type="checkbox" id="optimizeCoreStrategyToggle" class="toggle-checkbox" checked><span class="toggle-switch" aria-hidden="true"><span class="toggle-knob"></span></span></label>
-                        <label class="toggle-label"><span class="toggle-title">Adaptive influence rates</span><input type="checkbox" id="optimizeAdaptiveRatesToggle" class="toggle-checkbox" checked><span class="toggle-switch" aria-hidden="true"><span class="toggle-knob"></span></span></label>
-                    </div>
+                <section class="region" aria-labelledby="paramFileTitle">
+                    <div class="region-head"><h2 id="paramFileTitle">Your settings</h2></div>
                     <div class="button-stack">
                         <button id="resetParametersButton" class="btn btn-secondary" type="button">Reset to defaults</button>
                         <button id="saveParametersButton" class="btn btn-secondary" type="button">Save to file</button>

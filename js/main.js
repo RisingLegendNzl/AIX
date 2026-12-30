@@ -5,7 +5,6 @@ import * as config from './config.js';
 import * as state from './state.js';
 import * as ui from './ui.js';
 import * as analysis from './analysis.js';
-import { initializeWorkers } from './workers.js';
 
 // --- STATE MANAGEMENT ---
 function loadState() {
@@ -62,6 +61,7 @@ function loadState() {
     if (appState.strategyStates) state.setStrategyStates(appState.strategyStates);
     if (appState.patternMemory) state.setPatternMemory(appState.patternMemory);
     if (appState.adaptiveFactorInfluences) Object.assign(state.adaptiveFactorInfluences, appState.adaptiveFactorInfluences); // Ensure this is merged, not overwritten
+    delete state.adaptiveFactorInfluences['High AI Confidence']; // the AI was removed
     if (appState.STRATEGY_CONFIG) Object.assign(config.STRATEGY_CONFIG, appState.STRATEGY_CONFIG);
     if (appState.ADAPTIVE_LEARNING_RATES) Object.assign(config.ADAPTIVE_LEARNING_RATES, appState.ADAPTIVE_LEARNING_RATES);
 
@@ -83,8 +83,11 @@ ui.initializeUI();
 // 2. Load any saved state from localStorage
 loadState();
 
-// 3. Initialize the Web Workers and their message handlers
-initializeWorkers();
+// 3. Remove anything the old AI model left in this browser
+try {
+    localStorage.removeItem('roulette-ml-scaler');
+    indexedDB?.deleteDatabase('tensorflowjs');
+} catch (e) { /* storage may be unavailable */ }
 
 // 4. Run the initial analyses and render the UI based on loaded state
 console.log("main.js: Running initial analyses.");
@@ -95,13 +98,6 @@ ui.renderHistory(); // Ensure history list is rendered based on loaded state
 // This uses the current input fields (which might be empty) and current settings.
 console.log("main.js: Calling updateMainRecommendationDisplay on initial load.");
 ui.updateMainRecommendationDisplay();
-
-// 5. Initialize the AI worker correctly, giving it time to load its resources
-console.log("main.js: Initializing AI worker.");
-analysis.initializeAi();
-
-// NEW: Attach optimization button listeners *after* workers are initialized
-ui.attachOptimizationButtonListeners();
 
 // Read initial values directly for startup sequence (mostly for initial wheel draw if inputs are populated)
 const initialNum1 = parseInt(document.getElementById('number1').value, 10);

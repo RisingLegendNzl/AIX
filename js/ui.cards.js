@@ -27,8 +27,6 @@ export const parameterDefinitions = {
     proximityMultiplier: { min: 0.5, max: 5, step: 0.5 },
     neighbourMultiplier: { min: 0.1, max: 2.0, step: 0.1 },
     maxNeighbourPoints: { min: 5, max: 30, step: 1 },
-    aiConfidenceMultiplier: { min: 5, max: 50, step: 5 },
-    minAiPointsForReason: { min: 1, max: 20, step: 1 },
     ADAPTIVE_STRONG_PLAY_THRESHOLD: { min: 20, max: 80, step: 5 },
     ADAPTIVE_PLAY_THRESHOLD: { min: 5, max: 40, step: 5 },
     SIMPLE_PLAY_THRESHOLD: { min: 1, max: 20, step: 1 },
@@ -274,26 +272,11 @@ export function renderHistory() {
 
         let aiDetailsHtml = '';
         if (item.recommendationDetails) {
-            const aiExplanation = item.recommendationDetails.aiExplanation;
-            let aiContentHtml = '';
-
-            if (aiExplanation && aiExplanation.headline) {
-                aiContentHtml = `
-                    <p class="ai-headline">${aiExplanation.headline}</p>
-                    <p>Last ${aiExplanation.windowSize} spins, ${aiExplanation.confidence} confidence</p>
-                    <ul>${aiExplanation.bullets.map(bullet => `<li>${bullet}</li>`).join('')}</ul>
-                `;
-            } else if (state.isAiReady) {
-                aiContentHtml = `<p>AI probability: ${((item.recommendationDetails.mlProbability || 0) * 100).toFixed(1)}%. Pattern notes appear after the next calculation.</p>`;
-            } else {
-                aiContentHtml = `<p>The AI model is still training.</p>`;
-            }
             const finalScore = Number(item.recommendationDetails.finalScore);
 
             aiDetailsHtml = `
-                <button type="button" class="ai-details-toggle" data-target="ai-details-${item.id}" aria-expanded="false" aria-controls="ai-details-${item.id}">Show AI insights</button>
+                <button type="button" class="ai-details-toggle" data-target="ai-details-${item.id}" aria-expanded="false" aria-controls="ai-details-${item.id}">Show details</button>
                 <div id="ai-details-${item.id}" class="ai-details-section">
-                    ${aiContentHtml}
                     <p>Primary factor: ${item.recommendationDetails.primaryDrivingFactor || 'none'}. Score ${Number.isFinite(finalScore) ? finalScore.toFixed(2) : '—'}.</p>
                 </div>
             `;
@@ -317,7 +300,7 @@ export function renderHistory() {
             if (targetSection) {
                 const open = targetSection.classList.toggle('open');
                 button.setAttribute('aria-expanded', String(open));
-                button.textContent = open ? 'Hide AI insights' : 'Show AI insights';
+                button.textContent = open ? 'Hide details' : 'Show details';
             }
         });
     });
@@ -374,120 +357,6 @@ export function renderStrategyWeights() {
         </li>`).join('')}</ul>`;
 }
 
-export function updateOptimizationStatus(message) {
-    if (dom.optimizationStatus) {
-        dom.optimizationStatus.innerHTML = message;
-    }
-}
-
-export function toggleParameterSliders(enable) {
-    const allSliders = document.querySelectorAll('.slider-group input');
-    allSliders.forEach(slider => {
-        slider.disabled = !enable;
-    });
-}
-
-/**
- * Calculate optimizer confidence level based on fitness score
- */
-function calculateOptimizerConfidence(fitness) {
-    if (fitness >= 2.0) {
-        return { level: 'Very High', description: 'Strong improvement detected' };
-    } else if (fitness >= 1.5) {
-        return { level: 'High', description: 'Good improvement detected' };
-    } else if (fitness >= 1.0) {
-        return { level: 'Medium', description: 'Moderate improvement detected' };
-    } else if (fitness >= 0.5) {
-        return { level: 'Low', description: 'Weak signals, mixed results' };
-    } else {
-        return { level: 'Very Low', description: 'No clear winner found' };
-    }
-}
-
-/**
- * Calculate performance percentile (comparing to baseline of 1.0)
- */
-function calculatePerformancePercentile(fitness) {
-    const improvement = ((fitness - 1.0) / 1.0) * 100;
-    
-    if (improvement >= 50) {
-        return { percentile: 95, description: 'Top 5%' };
-    } else if (improvement >= 25) {
-        return { percentile: 80, description: 'Top 20%' };
-    } else if (improvement >= 10) {
-        return { percentile: 65, description: 'Above average' };
-    } else if (improvement >= 0) {
-        return { percentile: 50, description: 'Average' };
-    } else {
-        return { percentile: 30, description: 'Below average' };
-    }
-}
-
-export function showOptimizationComplete(payload) {
-    const fitness = parseFloat(payload.bestFitness);
-    const confidence = calculateOptimizerConfidence(fitness);
-    const performance = calculatePerformancePercentile(fitness);
-    
-    if (dom.optimizationStatus) {
-        const statusHtml = `
-            <span class="opt-status-title">Optimization finished.</span>
-            Confidence <strong>${confidence.level}</strong>: ${confidence.description.toLowerCase()}.
-            Performance <strong>${performance.description}</strong> (${performance.percentile}th percentile).
-        `;
-        dom.optimizationStatus.innerHTML = statusHtml;
-    }
-    
-    if (dom.optimizationResult) dom.optimizationResult.classList.remove('hidden');
-    if (dom.bestFitnessResult) {
-        dom.bestFitnessResult.innerHTML = `<strong>${confidence.level}</strong> (${performance.description})`;
-    }
-    if (dom.startOptimizationButton) dom.startOptimizationButton.disabled = false;
-    if (dom.stopOptimizationButton) dom.stopOptimizationButton.disabled = true;
-    toggleParameterSliders(true);
-}
-
-export function showOptimizationStopped() {
-    if (dom.optimizationStatus) dom.optimizationStatus.textContent = 'Optimization stopped by user.';
-    if (dom.startOptimizationButton) dom.startOptimizationButton.disabled = false;
-    if (dom.stopOptimizationButton) dom.stopOptimizationButton.disabled = true;
-    toggleParameterSliders(true);
-}
-
-export function updateOptimizerDebugPanel(debugMetrics) {
-    if (!dom.optimizerDebugData || !debugMetrics) return;
-    
-    const { perGroupStats, totalSimulations, currentSeed } = debugMetrics;
-    
-    let html = '';
-    html += `<div class="debug-stat-row"><span class="debug-stat-label">Simulations run</span><span class="debug-stat-value">${totalSimulations || 0}</span></div>`;
-    html += `<div class="debug-stat-row"><span class="debug-stat-label">Seed</span><span class="debug-stat-value">${currentSeed || '—'}</span></div>`;
-    html += '<p class="debug-subhead">Per group</p>';
-    
-    if (perGroupStats && Object.keys(perGroupStats).length > 0) {
-        for (const groupId in perGroupStats) {
-            const stats = perGroupStats[groupId];
-            const type = config.allPredictionTypes.find(t => t.id === groupId);
-            if (!type) continue;
-            
-            const winRate = stats.plays > 0 ? ((stats.wins / stats.plays) * 100).toFixed(1) : '0.0';
-            const groupLabel = type.displayLabel || groupId;
-            
-            html += `<div class="debug-stat-row">`;
-            html += `<span class="debug-stat-label group-name-${groupId}">${groupLabel}</span>`;
-            html += `<span class="debug-stat-value">${stats.wins} wins / ${stats.losses} losses (${winRate}%)</span>`;
-            html += `</div>`;
-        }
-    } else {
-        html += '<p class="empty">No group stats yet.</p>';
-    }
-    
-    dom.optimizerDebugData.innerHTML = html;
-}
-
-export function updateAiStatus(message) {
-    if (dom.aiModelStatus) dom.aiModelStatus.textContent = message;
-}
-
 /**
  * Generates HTML for sector context display
  * @param {Object} sectorContext - Sector context from recommendation
@@ -519,7 +388,7 @@ function generateSectorContextHtml(sectorContext) {
 }
 
 /**
- * Fetches recommendation data for display, including AI prediction.
+ * Fetches recommendation data for display.
  */
 export async function getRecommendationDataForDisplay(num1Val, num2Val) {
     const trendStats = calculateTrendStats(state.history, config.STRATEGY_CONFIG, state.activePredictionTypes, config.allPredictionTypes, config.terminalMapping, config.rouletteWheel);
@@ -529,21 +398,15 @@ export async function getRecommendationDataForDisplay(num1Val, num2Val) {
     const factorShiftStatus = analysis.analyzeFactorShift(state.history, config.STRATEGY_CONFIG);
     const lastWinning = state.confirmedWinsLog.length > 0 ? state.confirmedWinsLog[state.confirmedWinsLog.length - 1] : null;
 
-    updateAiStatus('AI Model: Getting prediction...');
-    const aiPredictionData = await analysis.getAiPrediction(state.history);
-    updateAiStatus(state.isAiReady ? 'AI Model: Ready!' : `AI Model: Need ${config.AI_CONFIG.trainingMinHistory} confirmed spins to train.`);
-
     // Get sector context provider if available
     const sectorContextProvider = apiContext.hasSectorData() ? apiContext : null;
 
     const recommendation = getRecommendation({
         trendStats, boardStats, neighbourScores, inputNum1: num1Val, inputNum2: num2Val,
         isForWeightUpdate: false,
-        aiPredictionData,
         currentAdaptiveInfluences: state.adaptiveFactorInfluences,
         lastWinningNumber: lastWinning, useProximityBoostBool: state.useProximityBoost, useWeightedZoneBool: state.useWeightedZone,
         useNeighbourFocusBool: state.useNeighbourFocus,
-        isAiReadyBool: state.isAiReady,
         useTrendConfirmationBool: state.useTrendConfirmation,
         useAdaptivePlayBool: state.useAdaptivePlay,
         useLessStrictBool: state.useLessStrict,

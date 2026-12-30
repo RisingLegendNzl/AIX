@@ -1,5 +1,5 @@
 // config.js
-// IMPROVED: Added new parameters for severity bonus, AI integration, overlap penalty, and enhanced scoring
+// Parameters for severity bonus, overlap penalty and scoring
 
 export const DEBUG_MODE = false;
 
@@ -28,13 +28,6 @@ export const DEFAULT_PARAMETERS = {
         proximityMultiplier: 2.5,
         maxNeighbourPoints: 20,
         neighbourMultiplier: 1.0,
-
-        // AI Confidence (now integrated into scoring)
-        aiConfidenceMultiplier: 15,
-        minAiPointsForReason: 3,
-        
-        // NEW: AI Score Weight - how much AI probability contributes to final score
-        aiScoreWeight: 15,
 
         // Adaptive Play Thresholds
         ADAPTIVE_STRONG_PLAY_THRESHOLD: 50,
@@ -81,31 +74,32 @@ export const DEFAULT_PARAMETERS = {
         CONFIDENCE_WEIGHTING_MULTIPLIER: 0.02,
         CONFIDENCE_WEIGHTING_MIN_THRESHOLD: 5
     },
+    // Highest hit rate of all 12,288 combinations (Dec 2026 test): these steer the pick
+    // towards groups covering the most numbers (about 40% of spins hit in the long run).
+    // Table change warnings skips bets in cold patches without lowering the hit rate.
+    // Dynamic terminal neighbour count stays off: it shrinks the zones and cuts the hit rate to about 37%.
     TOGGLES: {
-        useTrendConfirmation: false,
+        useTrendConfirmation: true,
         useWeightedZone: false,
-        useProximityBoost: false,
+        useProximityBoost: true,
         usePocketDistance: false,
-        useLowestPocketDistance: false, 
-        useAdvancedCalculations: false,
+        useLowestPocketDistance: true,
+        useAdvancedCalculations: true,
         useDynamicStrategy: false,
-        useAdaptivePlay: false, 
-        // On after the Dec 2026 test of every combination on real spins: it skips bets during
-        // cold patches, which cut plays by about 40% and the money lost with them
-        useTableChangeWarnings: true, 
+        useAdaptivePlay: false,
+        useTableChangeWarnings: true,
         useDueForHit: false,
         useNeighbourFocus: false,
-        useLessStrict: false, 
+        useLessStrict: false,
         useDynamicTerminalNeighbourCount: false,
-        // On: the only other switch that helped on both real test stretches (no effect on a fair wheel)
         useOffsetGroups: true,
         useOffsetOneSpinBack: false,
-        useNoWrap: false,
+        useNoWrap: true,
     }
 };
 
 // Bump when DEFAULT_PARAMETERS.TOGGLES changes so saved setups move to the new defaults once
-export const TOGGLE_DEFAULTS_VERSION = 2;
+export const TOGGLE_DEFAULTS_VERSION = 3;
 
 // --- STRATEGY PRESETS ---
 export const STRATEGY_PRESETS = {
@@ -132,7 +126,6 @@ export const STRATEGY_PRESETS = {
             conditionalProbMultiplier: 12,
             minConditionalSampleSize: 4,
             // Enhanced for highest win rate
-            aiScoreWeight: 20,
             severityMultiplier: 8,
             severityThreshold: 0.4,
             overlapPenaltyWeight: 0.3
@@ -168,7 +161,6 @@ export const STRATEGY_PRESETS = {
             conditionalProbMultiplier: 15,
             minConditionalSampleSize: 3,
             // Aggressive settings
-            aiScoreWeight: 25,
             severityMultiplier: 10,
             severityThreshold: 0.3,
             overlapPenaltyWeight: 0.1
@@ -205,7 +197,6 @@ export const STRATEGY_PRESETS = {
             conditionalProbMultiplier: 8,
             minConditionalSampleSize: 7,
             // Conservative settings
-            aiScoreWeight: 10,
             severityMultiplier: 3,
             severityThreshold: 0.6,
             overlapPenaltyWeight: 0.4
@@ -256,10 +247,6 @@ export const allPredictionTypes = [
     { id: 'offsetPlus2', label: '+2', displayLabel: 'Last +2', colorClass: 'bg-offset', textColor: '#fdba74', calculateBase: (n1, n2) => n2 + 2 }
 ];
 
-// The AI model is trained on these six groups only; adding groups would change the
-// saved model's shape, so the offset groups are scored without AI input.
-export const aiPredictionTypes = allPredictionTypes.filter(type => type.id.startsWith('diff') || type.id.startsWith('sum'));
-
 /**
  * Groups that compete for the recommendation under the given toggles
  * @param {Object} toggles - Object with useAdvancedCalculations / useOffsetGroups
@@ -280,37 +267,6 @@ export const clonablePredictionTypes = allPredictionTypes.map(type => ({
     textColor: type.textColor
 }));
 
-// --- Genetic Algorithm Configuration ---
-export const GA_CONFIG = {
-    populationSize: 50,
-    mutationRate: 0.15,
-    crossoverRate: 0.7,
-    eliteCount: 4,
-    maxGenerations: 100
-};
-
-// --- AI Model Configuration ---
-export const AI_CONFIG = {
-    sequenceLength: 8,          // IMPROVED: Increased from 5
-    trainingMinHistory: 15,     // IMPROVED: Increased from 10
-    failureModes: ['none', 'normalLoss', 'streakBreak', 'sectionShift'],
-    ensemble_config: [
-        {
-            name: 'Specialist',
-            path: 'roulette-ml-model-specialist',
-            lstmUnits: 24,      // IMPROVED: Increased from 16
-            epochs: 50,         // IMPROVED: Increased from 40
-            batchSize: 32,
-        },
-        {
-            name: 'Generalist',
-            path: 'roulette-ml-model-generalist',
-            lstmUnits: 64,
-            epochs: 60,
-            batchSize: 16,
-        }
-    ]
-};
 
 // --- Active (modifiable) copies of parameters ---
 export let STRATEGY_CONFIG = { ...DEFAULT_PARAMETERS.STRATEGY_CONFIG };

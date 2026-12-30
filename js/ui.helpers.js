@@ -4,10 +4,8 @@
 export const dom = {};
 
 // --- TRAINING LOG STATE ---
-export const MAX_TRAINING_LOG_ENTRIES = 200;
-export let trainingLogEntries = [];
 
-// --- PARAMETER DEFINITIONS for UI (matches optimizationWorker's parameterSpace) ---
+// --- PARAMETER DEFINITIONS for UI ---
 export const parameterDefinitions = {
     // Core Strategy Parameters
     learningRate_success: { min: 0.01, max: 1.0, step: 0.01, category: 'coreStrategy' },
@@ -143,127 +141,31 @@ export function updateHistoricalDataIndicator(status) {
     `;
 }
 
-// --- TRAINING LOG FUNCTIONS ---
-
-/**
- * Renders the training log entries to the DOM
- */
-export function renderTrainingLog() {
-    if (!dom.trainingLogList) return;
-    
-    if (trainingLogEntries.length === 0) {
-        dom.trainingLogList.innerHTML = '<p class="empty">No log entries yet.</p>';
-        return;
-    }
-    
-    dom.trainingLogList.innerHTML = trainingLogEntries.map(entry => {
-        return `<div class="training-log-entry ${entry.type}"><span class="log-time">${entry.timestamp}</span>${entry.message}</div>`;
-    }).join('');
-}
-
-/**
- * Adds an entry to the training log
- * @param {string} type - 'info' | 'success' | 'warning' | 'error' | 'data'
- * @param {string} message - The log message
- * @param {boolean} autoExpand - Whether to auto-expand log on this entry (default: false for non-errors)
- */
-export function addTrainingLogEntry(type, message, autoExpand = false) {
-    const timestamp = new Date().toLocaleTimeString();
-    const entry = { type, message, timestamp };
-    
-    trainingLogEntries.unshift(entry); // Add to beginning (newest first)
-    
-    // Cap log length
-    if (trainingLogEntries.length > MAX_TRAINING_LOG_ENTRIES) {
-        trainingLogEntries = trainingLogEntries.slice(0, MAX_TRAINING_LOG_ENTRIES);
-    }
-    
-    renderTrainingLog();
-    
-    // Auto-expand on errors
-    if (type === 'error' || autoExpand) {
-        expandTrainingLog();
-    }
-}
-
-/**
- * Clears all training log entries
- */
-export function clearTrainingLog() {
-    trainingLogEntries = [];
-    renderTrainingLog();
-}
-
-/**
- * Expands the training log panel
- */
-export function expandTrainingLog() {
-    if (dom.trainingLogContent) {
-        dom.trainingLogContent.classList.add('open');
-    }
-    if (dom.trainingLogToggle) {
-        dom.trainingLogToggle.textContent = 'Hide log';
-        dom.trainingLogToggle.setAttribute('aria-expanded', 'true');
-    }
-}
-
-/**
- * Collapses the training log panel
- */
-export function collapseTrainingLog() {
-    if (dom.trainingLogContent) {
-        dom.trainingLogContent.classList.remove('open');
-    }
-    if (dom.trainingLogToggle) {
-        dom.trainingLogToggle.textContent = 'Show log';
-        dom.trainingLogToggle.setAttribute('aria-expanded', 'false');
-    }
-}
-
-/**
- * Toggles the training log panel
- */
-export function toggleTrainingLog() {
-    if (dom.trainingLogContent && dom.trainingLogContent.classList.contains('open')) {
-        collapseTrainingLog();
-    } else {
-        expandTrainingLog();
-    }
-}
-
 /**
  * Populates the dom object with element references
  */
 export function initializeDomReferences() {
     const elementIds = [
         'number1', 'number2', 'resultDisplay', 'historyList', 'analysisList', 'boardStateAnalysis',
-        'boardStateConclusion', 'aiModelStatus',
+        'boardStateConclusion',
         'trendConfirmationToggle', 'weightedZoneToggle', 'proximityBoostToggle', 'pocketDistanceToggle',
         'lowestPocketDistanceToggle', 'advancedCalculationsToggle', 'dynamicStrategyToggle',
         'adaptivePlayToggle', 'tableChangeWarningsToggle', 'dueForHitToggle', 'neighbourFocusToggle',
         'lessStrictModeToggle', 'dynamicTerminalNeighbourCountToggle',
         'offsetGroupsToggle', 'offsetOneSpinBackToggle', 'noWrapToggle',
         'rouletteWheelContainer', 'rouletteLegend', 'strategyWeightsDisplay', 'winningNumberInput',
-        'historyInfoToggle', 'historyInfoDropdown', 'winCount', 'lossCount', 'optimizationStatus',
-        'optimizationResult', 'bestFitnessResult', 'bestParamsResult', 'applyBestParamsButton',
-        'startOptimizationButton', 'stopOptimizationButton', 'advancedSettingsHeader',
+        'historyInfoToggle', 'historyInfoDropdown', 'winCount', 'lossCount', 'advancedSettingsHeader',
         'advancedSettingsContent', 'strategyLearningRatesSliders', 'patternThresholdsSliders',
         'adaptiveInfluenceSliders', 'resetParametersButton', 'saveParametersButton', 'loadParametersInput',
         'loadParametersLabel', 'parameterStatusMessage', 'submitResultButton', 'patternAlert',
         'warningParametersSliders',
-        'optimizeCoreStrategyToggle', 'optimizeAdaptiveRatesToggle',
         // Live table elements (Evolution Roulette Results API)
         'apiConnectButton', 'apiTableBoard', 'apiPlanSummary', 'apiPollInfo',
         'apiHistoryDepth', 'apiReplayCount', 'apiHistoryCost', 'liveStatusPill', 'spinStrip',
         'apiAutoToggle', 'apiLiveButton', 
         'apiRefreshButton', 'apiLoadHistoryButton', 'apiStatusMessage',
         // NEW: Historical data indicator
-        'historicalDataIndicator',
-        // Training elements
-        'trainAiButton', 'trainingLogToggle', 'trainingLogHeader', 'trainingLogContent', 
-        'trainingLogList', 'clearTrainingLogButton',
-        // Optimizer debug panel elements
-        'optimizerDebugToggle', 'optimizerDebugHeader', 'optimizerDebugContent', 'optimizerDebugData'
+        'historicalDataIndicator'
     ];
     elementIds.forEach(id => { if(document.getElementById(id)) dom[id] = document.getElementById(id) });
 }
