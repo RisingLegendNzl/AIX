@@ -10,7 +10,8 @@ import {
     expandTrainingLog, 
     collapseTrainingLog,
     showPatternAlert,
-    hidePatternAlert
+    hidePatternAlert,
+    initDeskTabs
 } from './ui.helpers.js';
 
 // Import card rendering functions
@@ -41,9 +42,9 @@ import {
     attachToggleListeners,
     attachAdvancedSettingsListeners,
     attachTrainingListeners,
-    attachGuideAndInfoListeners,
-    attachApiEventHandlers
+    attachGuideAndInfoListeners
 } from './ui.events.js';
+import { attachApiEventHandlers } from './ui.live.js';
 
 // --- RE-EXPORTS ---
 // Re-export all public functions so external modules can import from ui.js as before
@@ -91,5 +92,6 @@ export function initializeUI() {
     attachGuideAndInfoListeners();
     attachApiEventHandlers();
     attachTrainingListeners();
+    initDeskTabs();
 }
 

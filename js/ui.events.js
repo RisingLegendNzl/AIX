@@ -6,7 +6,6 @@ import * as config from './config.js';
 import * as state from './state.js';
 import { aiWorker, optimizationWorker } from './workers.js';
 import * as analysis from './analysis.js';
-import * as winspinApi from './api/winspin.js';
 import { apiContext } from './api/apiContextManager.js';
 import { dom, toggleGuide, hidePatternAlert, updateApiLiveButtonState, addTrainingLogEntry, clearTrainingLog, toggleTrainingLog, updateHistoricalDataIndicator } from './ui.helpers.js';
 import { 
@@ -381,7 +380,7 @@ function runSimulationOnHistory(spinsToProcess) {
     return localHistory;
 }
 
-async function loadApiHistoryIntoApp(spins, tableName) {
+export async function loadApiHistoryIntoApp(spins, tableName) {
     if (!Array.isArray(spins) || spins.length < 3) {
         dom.apiStatusMessage.textContent = 'Not enough spins to process (need at least 3).';
         return;
@@ -458,6 +457,15 @@ export function attachMainActionListeners() {
 
     document.getElementById('calculateButton').addEventListener('click', () => handleNewCalculation());
     dom.submitResultButton.addEventListener('click', () => handleSubmitResult());
+    document.getElementById('clearInputsButton')?.addEventListener('click', () => {
+        dom.number1.value = '';
+        dom.number2.value = '';
+        dom.winningNumberInput.value = '';
+        const lastWinning = state.confirmedWinsLog.length > 0 ? state.confirmedWinsLog[state.confirmedWinsLog.length - 1] : null;
+        drawRouletteWheel(null, lastWinning);
+        updateMainRecommendationDisplay();
+        dom.number1.focus();
+    });
     document.getElementById('swapButton').addEventListener('click', () => {
         const temp = dom.number1.value;
         dom.number1.value = dom.number2.value;
@@ -700,7 +708,8 @@ export function attachOptimizationButtonListeners() {
                 dom.optimizerDebugContent.classList.toggle('open');
                 if (dom.optimizerDebugToggle) {
                     const isOpen = dom.optimizerDebugContent.classList.contains('open');
-                    dom.optimizerDebugToggle.textContent = isOpen ? 'Hide Debug ^' : 'Show Debug v';
+                    dom.optimizerDebugToggle.textContent = isOpen ? 'Hide details' : 'Show details';
+                    dom.optimizerDebugToggle.setAttribute('aria-expanded', String(isOpen));
                 }
             }
         });
@@ -795,284 +804,20 @@ export function attachTrainingListeners() {
 }
 
 export function attachGuideAndInfoListeners() {
-    document.getElementById('baseStrategyGuideHeader').addEventListener('click', () => toggleGuide('baseStrategyGuideContent'));
-    document.getElementById('advancedStrategyGuideHeader').addEventListener('click', () => toggleGuide('advancedStrategyGuideContent'));
-    document.getElementById('advancedSettingsHeader').addEventListener('click', () => toggleGuide('advancedSettingsContent'));
+    document.getElementById('baseStrategyGuideHeader')?.addEventListener('click', () => toggleGuide('baseStrategyGuideContent'));
+    document.getElementById('advancedStrategyGuideHeader')?.addEventListener('click', () => toggleGuide('advancedStrategyGuideContent'));
+    document.getElementById('advancedSettingsHeader')?.addEventListener('click', () => toggleGuide('advancedSettingsContent'));
 
     if(dom.historyInfoToggle) {
         dom.historyInfoToggle.addEventListener('click', (e) => {
             e.stopPropagation();
-            dom.historyInfoDropdown.classList.toggle('hidden');
+            const hidden = dom.historyInfoDropdown.classList.toggle('hidden');
+            dom.historyInfoToggle.setAttribute('aria-expanded', String(!hidden));
         });
         document.addEventListener('click', (e) => {
             if (!dom.historyInfoToggle.contains(e.target) && !dom.historyInfoDropdown.contains(e.target)) {
                 dom.historyInfoDropdown.classList.add('hidden');
-            }
-        });
-    }
-}
-
-export function attachApiEventHandlers() {
-    if (dom.apiProviderSelect) {
-        dom.apiProviderSelect.addEventListener('change', async () => {
-            const provider = dom.apiProviderSelect.value;
-            
-            dom.apiTableSelect.innerHTML = '<option value="">Loading tables...</option>';
-            dom.apiTableSelect.disabled = true;
-            dom.apiAutoToggle.disabled = true;
-            dom.apiLiveButton.disabled = true;
-            dom.apiRefreshButton.disabled = true;
-            dom.apiLoadHistoryButton.disabled = true;
-            updateHistoricalDataIndicator(null);
-            
-            if (!provider) {
-                dom.apiTableSelect.innerHTML = '<option value="">Select Table</option>';
-                dom.apiStatusMessage.textContent = 'Select a provider to begin';
-                return;
-            }
-            
-            try {
-                dom.apiStatusMessage.textContent = `Loading ${provider} tables...`;
-                
-                // Fetch with historical max data for context calibration
-                const apiResponse = await winspinApi.fetchRouletteDataWithLosses(provider);
-                apiContext.setLastApiResponse(apiResponse);
-                
-                const tables = winspinApi.extractTableNames(apiResponse);
-                
-                dom.apiTableSelect.innerHTML = '<option value="">Select Table</option>';
-                
-                if (tables.length === 0) {
-                    dom.apiStatusMessage.textContent = 'No tables found for this provider.';
-                    return;
-                }
-                
-                tables.forEach(table => {
-                    const option = document.createElement('option');
-                    option.value = table.name;
-                    option.textContent = table.name.replace(/_/g, ' ');
-                    dom.apiTableSelect.appendChild(option);
-                });
-                
-                dom.apiTableSelect.disabled = false;
-                dom.apiStatusMessage.textContent = `${tables.length} table(s) available.`;
-            } catch (error) {
-                dom.apiStatusMessage.textContent = `Error: ${error.message}`;
-                console.error('Error loading tables:', error);
-            }
-        });
-    }
-    
-    if (dom.apiTableSelect) {
-        dom.apiTableSelect.addEventListener('change', () => {
-            const provider = dom.apiProviderSelect.value;
-            const tableName = dom.apiTableSelect.value;
-            
-            if (!provider || !tableName) {
-                dom.apiAutoToggle.disabled = true;
-                dom.apiLiveButton.disabled = true;
-                dom.apiRefreshButton.disabled = true;
-                dom.apiLoadHistoryButton.disabled = true;
-                updateHistoricalDataIndicator(null);
-                return;
-            }
-            
-            apiContext.setContext(provider, tableName);
-            
-            dom.apiAutoToggle.disabled = false;
-            dom.apiRefreshButton.disabled = false;
-            dom.apiLoadHistoryButton.disabled = false;
-            
-            if (apiContext.isAutoModeEnabled()) {
-                dom.apiLiveButton.disabled = false;
-            }
-            
-            dom.apiStatusMessage.textContent = `Table "${tableName}" selected.`;
-        });
-    }
-    
-    if (dom.apiAutoToggle) {
-        dom.apiAutoToggle.addEventListener('change', () => {
-            const isAutoEnabled = dom.apiAutoToggle.checked;
-            apiContext.setAutoMode(isAutoEnabled);
-            
-            if (isAutoEnabled) {
-                const tableName = dom.apiTableSelect.value;
-                if (tableName) {
-                    dom.apiLiveButton.disabled = false;
-                }
-                dom.apiStatusMessage.textContent = 'Auto mode enabled. API is now the input source.';
-            } else {
-                dom.apiLiveButton.disabled = true;
-                apiContext.stopLivePolling();
-                updateApiLiveButtonState(false);
-                dom.apiStatusMessage.textContent = 'Auto mode disabled. Manual input resumed.';
-            }
-        });
-    }
-    
-    if (dom.apiLiveButton) {
-        dom.apiLiveButton.addEventListener('click', () => {
-            if (apiContext.isLivePollingActive()) {
-                apiContext.stopLivePolling();
-                updateApiLiveButtonState(false);
-                dom.apiStatusMessage.textContent = 'Live polling stopped.';
-            } else {
-                const provider = dom.apiProviderSelect.value;
-                const tableName = dom.apiTableSelect.value;
-                
-                if (!provider || !tableName) {
-                    dom.apiStatusMessage.textContent = 'Please select a provider and table first.';
-                    return;
-                }
-                
-                apiContext.startLivePolling(provider, tableName, async (newSpin) => {
-                    console.log('Live spin received:', newSpin);
-                    
-                    const num1Val = parseInt(dom.number1.value, 10);
-                    const num2Val = parseInt(dom.number2.value, 10);
-                    
-                    if (!isNaN(num1Val) && !isNaN(num2Val)) {
-                        // Set the winning number and submit with isAutoCall=true to bypass auto mode check
-                        dom.winningNumberInput.value = newSpin;
-                        await handleSubmitResult(true);
-                    } else {
-                        // No valid inputs yet, just update the inputs with recent spins
-                        const recentSpins = apiContext.getRecentSpins(2);
-                        if (recentSpins.length >= 2) {
-                            dom.number1.value = recentSpins[1];
-                            dom.number2.value = recentSpins[0];
-                            handleNewCalculation(true);
-                        }
-                    }
-                });
-                
-                updateApiLiveButtonState(true);
-                dom.apiStatusMessage.textContent = 'Live polling started...';
-            }
-        });
-    }
-    
-    if (dom.apiRefreshButton) {
-        dom.apiRefreshButton.addEventListener('click', async () => {
-            const provider = dom.apiProviderSelect.value;
-            const tableName = dom.apiTableSelect.value;
-            
-            if (!provider || !tableName) {
-                dom.apiStatusMessage.textContent = 'Please select a provider and table first.';
-                return;
-            }
-            
-            try {
-                dom.apiStatusMessage.textContent = 'Refreshing data...';
-                
-                // Fetch with historical max for context calibration
-                const apiResponse = await winspinApi.fetchRouletteDataWithLosses(provider);
-                apiContext.setLastApiResponse(apiResponse);
-                
-                // Update sector context
-                const sectorLosses = winspinApi.getSectorLosses(apiResponse, tableName);
-                if (sectorLosses) {
-                    apiContext.updateSectorContext(sectorLosses);
-                }
-                
-                // Update number context
-                const numberLosses = winspinApi.getNumberLosses(apiResponse, tableName);
-                if (numberLosses) {
-                    apiContext.updateNumberContext(numberLosses);
-                }
-                
-                // Update historical data indicator
-                updateHistoricalDataIndicator(apiContext.getDataSourceStatus());
-                
-                const spins = winspinApi.getTableHistory(apiResponse, tableName, 2);
-                
-                if (spins.length >= 2) {
-                    dom.number1.value = spins[1];
-                    dom.number2.value = spins[0];
-                    updateMainRecommendationDisplay();
-                }
-                
-                dom.apiStatusMessage.textContent = `Data refreshed. Latest numbers: ${spins.slice(0, 5).join(', ')}`;
-            } catch (error) {
-                dom.apiStatusMessage.textContent = `Error: ${error.message}`;
-                console.error('Error refreshing data:', error);
-            }
-        });
-    }
-    
-    if (dom.apiLoadHistoryButton) {
-        dom.apiLoadHistoryButton.addEventListener('click', async () => {
-            const provider = dom.apiProviderSelect.value;
-            const tableName = dom.apiTableSelect.value;
-            
-            if (!provider || !tableName) {
-                dom.apiStatusMessage.textContent = 'Please select a provider and table first.';
-                return;
-            }
-            
-            const confirmed = confirm(
-                'This will replace your current history with the last 30 spins from the API. Continue?'
-            );
-            
-            if (!confirmed) {
-                return;
-            }
-            
-            try {
-                dom.apiStatusMessage.textContent = 'Loading history with context data...';
-                
-                // Fetch with losses data for context
-                const apiResponse = await winspinApi.fetchRouletteDataWithLosses(provider);
-                apiContext.setLastApiResponse(apiResponse);
-                
-                // Update sector context from losses data
-                const sectorLosses = winspinApi.getSectorLosses(apiResponse, tableName);
-                if (sectorLosses) {
-                    const success = apiContext.updateSectorContext(sectorLosses);
-                    if (success) {
-                        addTrainingLogEntry('info', `Sector context loaded (${sectorLosses.dataQuality})`);
-                        if (sectorLosses.hasHistoricalMax) {
-                            addTrainingLogEntry('success', 'Historical max data (5+ years) available for sector calibration');
-                        } else {
-                            addTrainingLogEntry('warning', 'Sector historical max data not available - using session data only');
-                        }
-                    }
-                } else {
-                    addTrainingLogEntry('warning', 'No sector losses data in API response');
-                }
-                
-                // Update number-level context from losses data
-                const numberLosses = winspinApi.getNumberLosses(apiResponse, tableName);
-                if (numberLosses) {
-                    const success = apiContext.updateNumberContext(numberLosses);
-                    if (success) {
-                        addTrainingLogEntry('info', `Number context loaded (${numberLosses.dataQuality})`);
-                        if (numberLosses.hasHistoricalMax) {
-                            addTrainingLogEntry('success', 'Historical max data (5+ years) available for number calibration');
-                        } else {
-                            addTrainingLogEntry('warning', 'Number historical max data not available - using session data only');
-                        }
-                    }
-                } else {
-                    addTrainingLogEntry('info', 'Number-level context not available from API');
-                }
-                
-                // Update historical data indicator
-                updateHistoricalDataIndicator(apiContext.getDataSourceStatus());
-                
-                const spins = winspinApi.getTableHistory(apiResponse, tableName);
-                
-                if (spins.length === 0) {
-                    dom.apiStatusMessage.textContent = 'No spins available for this table.';
-                    return;
-                }
-                
-                await loadApiHistoryIntoApp(spins, tableName);
-                
-            } catch (error) {
-                dom.apiStatusMessage.textContent = `Error: ${error.message}`;
-                console.error('Error loading history:', error);
+                dom.historyInfoToggle.setAttribute('aria-expanded', 'false');
             }
         });
     }

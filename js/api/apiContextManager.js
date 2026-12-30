@@ -1,19 +1,36 @@
 // js/api/apiContextManager.js - API Context Manager
-// Manages API state, polling intervals, deduplication, and context data
+// Manages API state, live polling, deduplication, and context data
 
 import { sectorContext } from './sectorContext.js';
 import { numberContext } from './numberContext.js';
+import { getLive, getHistoryPage, isRound, MIN_SECONDS_BETWEEN_ROUNDS, MIN_POLL_MS } from './evolutionApi.js';
+
+const MAX_BACKOFF_MS = 60000;
+// Errors that mean polling cannot succeed until the person changes something
+const FATAL_POLL_ERRORS = new Set([
+    'quota_exceeded', 'invalid_key', 'key_replaced', 'key_not_configured',
+    'plan_ended', 'table_not_entitled', 'game_not_entitled'
+]);
 
 class ApiContextManager {
     constructor() {
-        this.currentProvider = null;
+        this.currentProvider = 'evolution';
         this.currentTable = null;
         this.isLivePolling = false;
-        this.pollingInterval = null;
+        this.pollingTimer = null;
+        this.pollGeneration = 0;
         this.lastSpin = null;
         this.lastApiResponse = null;
-        this.pollingIntervalMs = 2500; // 2.5 seconds
+        this.pollingIntervalMs = MIN_POLL_MS;
         this.autoModeEnabled = false;
+
+        // Newest round already handled, so live polling only reports newer ones
+        this.lastRoundId = null;
+        this.lastRoundTimestamp = null;
+
+        // Plan info from /v1/meta, and the history the context was calibrated on
+        this.meta = null;
+        this.calibrationWindow = null;
         this.contextSpins = []; // Store spin history for current context (newest first)
         this.sectorDataAvailable = false; // Track if sector data is available
         this.numberDataAvailable = false; // Track if number-level data is available
@@ -75,14 +92,66 @@ class ApiContextManager {
     setContext(provider, table) {
         // If changing provider/table, reset context
         if (this.currentProvider !== provider || this.currentTable !== table) {
+            this.stopLivePolling();
             this.contextSpins = [];
             this.sectorDataAvailable = false;
             this.numberDataAvailable = false;
+            this.lastRoundId = null;
+            this.lastRoundTimestamp = null;
+            this.calibrationWindow = null;
             sectorContext.reset();
             numberContext.reset();
         }
         this.currentProvider = provider;
         this.currentTable = table;
+    }
+
+    /**
+     * Stores /v1/meta (plan, usage, tables)
+     * @param {Object} meta
+     */
+    setMeta(meta) {
+        this.meta = meta;
+    }
+
+    getMeta() {
+        return this.meta;
+    }
+
+    /**
+     * Marks the newest round already in the app, so live polling starts after it
+     * @param {{round_id: string, timestamp: string}|null} round
+     */
+    markLatestRound(round) {
+        if (!round) return;
+        this.lastRoundId = round.round_id ?? null;
+        this.lastRoundTimestamp = round.timestamp ?? null;
+    }
+
+    /**
+     * Records which stretch of history the sector/number max values describe
+     * @param {{rounds: number, label: string}|null} window
+     */
+    setCalibrationWindow(window) {
+        this.calibrationWindow = window;
+        sectorContext.setCalibrationWindow(window);
+        numberContext.setCalibrationWindow(window);
+    }
+
+    getCalibrationWindow() {
+        return this.calibrationWindow;
+    }
+
+    /**
+     * Sets the live poll interval (never faster than MIN_POLL_MS)
+     * @param {number} ms
+     */
+    setPollingInterval(ms) {
+        this.pollingIntervalMs = Math.max(MIN_POLL_MS, Math.round(ms));
+    }
+
+    getPollingInterval() {
+        return this.pollingIntervalMs;
     }
 
     /**
@@ -113,39 +182,151 @@ class ApiContextManager {
     }
 
     /**
-     * Starts live polling
-     * @param {Function} callback - Function to call on each poll interval
+     * Starts polling /v1/live for the current table.
+     * New rounds are delivered oldest first; rounds missed between polls are
+     * recovered from /v1/history when the gap is longer than one spin.
+     * @param {Object} handlers
+     * @param {Function} handlers.onRounds  async (rounds[]) => void, called with new rounds
+     * @param {Function} [handlers.onStatus] (status) => void; status.type is one of
+     *        'tick' | 'baseline' | 'stale' | 'closed' | 'retry' | 'stopped' | 'missed'
+     * @param {Function} [handlers.getIntervalMs] () => number, read before each wait
      */
-    startLivePolling(callback) {
-        if (this.isLivePolling) {
-            return; // Already polling
+    startLivePolling({ onRounds, onStatus = () => {}, getIntervalMs } = {}) {
+        if (this.isLivePolling || !this.currentTable || typeof onRounds !== 'function') {
+            return false;
         }
-        
+
         this.isLivePolling = true;
-        this.pollingInterval = setInterval(callback, this.pollingIntervalMs);
-        console.log('[ApiContext] Live polling started');
+        const generation = ++this.pollGeneration;
+        const table = this.currentTable;
+        let backoffMs = 0;
+
+        const schedule = () => {
+            if (!this.isLivePolling || generation !== this.pollGeneration) return;
+            if (getIntervalMs) this.setPollingInterval(getIntervalMs());
+            const wait = Math.min(MAX_BACKOFF_MS, this.pollingIntervalMs + backoffMs);
+            this.pollingTimer = setTimeout(tick, wait);
+        };
+
+        const tick = async () => {
+            if (!this.isLivePolling || generation !== this.pollGeneration) return;
+            try {
+                const live = await getLive(table);
+                if (generation !== this.pollGeneration) return;
+                backoffMs = 0;
+
+                const entry = live.tables.find(t => t.table_id === table);
+                if (!entry || !entry.latest) {
+                    onStatus({ type: 'closed', table });
+                    return schedule();
+                }
+
+                onStatus({ type: entry.stale ? 'stale' : 'tick', table: entry });
+
+                const latest = entry.latest;
+                if (!isRound(latest) || latest.round_id === this.lastRoundId) {
+                    return schedule();
+                }
+
+                // First sight of this table with nothing loaded: remember it, don't replay it
+                if (this.lastRoundId === null) {
+                    this.markLatestRound(latest);
+                    onStatus({ type: 'baseline', table: entry, round: latest });
+                    return schedule();
+                }
+
+                const rounds = await this._roundsSinceLast(table, latest, onStatus);
+                if (generation !== this.pollGeneration) return;
+
+                this.markLatestRound(latest);
+                if (rounds.length > 0) {
+                    await onRounds(rounds);
+                }
+            } catch (error) {
+                if (generation !== this.pollGeneration) return;
+                if (FATAL_POLL_ERRORS.has(error.code)) {
+                    this.stopLivePolling();
+                    onStatus({ type: 'stopped', error });
+                    return;
+                }
+                backoffMs = Math.min(MAX_BACKOFF_MS, backoffMs ? backoffMs * 2 : 5000);
+                onStatus({ type: 'retry', error, retryInMs: this.pollingIntervalMs + backoffMs });
+            }
+            schedule();
+        };
+
+        console.log('[ApiContext] Live polling started for', table);
+        tick();
+        return true;
+    }
+
+    /**
+     * New rounds after lastRoundId, oldest first. Reads /v1/history when the time
+     * since the last known round is long enough for spins to have been missed.
+     * @private
+     */
+    async _roundsSinceLast(table, latest, onStatus) {
+        const lastTime = this.lastRoundTimestamp ? Date.parse(this.lastRoundTimestamp) : NaN;
+        const latestTime = Date.parse(latest.timestamp);
+        const secondsBetween = (latestTime - lastTime) / 1000;
+
+        if (!Number.isFinite(secondsBetween) || secondsBetween < MIN_SECONDS_BETWEEN_ROUNDS * 1.5) {
+            return [latest];
+        }
+
+        try {
+            const page = await getHistoryPage({ table, from: this.lastRoundTimestamp, limit: 1000 });
+            const newer = [];
+            let sawGap = false;
+            for (const item of page.items) { // newest first
+                if (item.type === 'gap') { sawGap = true; continue; }
+                if (!isRound(item)) continue;
+                if (item.round_id === this.lastRoundId) break;
+                if (Date.parse(item.timestamp) <= lastTime) break;
+                newer.push(item);
+            }
+            const recovered = newer.filter(r => r.round_id !== latest.round_id).length;
+            if (!newer.some(r => r.round_id === latest.round_id)) newer.unshift(latest);
+            if (sawGap) {
+                onStatus({ type: 'missed', reason: 'gap' });
+            } else if (recovered === 0 && secondsBetween > MIN_SECONDS_BETWEEN_ROUNDS * 3) {
+                // History is filled in batches and may not have the in-between rounds yet
+                onStatus({ type: 'missed', reason: 'history_lag' });
+            }
+            return newer.reverse();
+        } catch (error) {
+            onStatus({ type: 'missed', reason: 'history_failed', error });
+            return [latest];
+        }
     }
 
     /**
      * Stops live polling
      */
     stopLivePolling() {
-        if (this.pollingInterval) {
-            clearInterval(this.pollingInterval);
-            this.pollingInterval = null;
+        if (this.pollingTimer) {
+            clearTimeout(this.pollingTimer);
+            this.pollingTimer = null;
+        }
+        if (this.isLivePolling) {
+            console.log('[ApiContext] Live polling stopped');
         }
         this.isLivePolling = false;
-        console.log('[ApiContext] Live polling stopped');
+        this.pollGeneration++;
     }
 
     /**
-     * Adds a new spin to context (deduplicates)
+     * Adds a new spin to context
      * @param {number} spin - Spin number to add
-     * @returns {boolean} True if spin was added (not duplicate)
+     * @param {Object} [options]
+     * @param {boolean} [options.force=false] - Add even if it equals the newest spin.
+     *        Live rounds are already de-duplicated by round ID, and the same number
+     *        can genuinely come up twice in a row.
+     * @returns {boolean} True if spin was added
      */
-    addSpin(spin) {
-        // Check for duplicate
-        if (this.contextSpins.length > 0 && this.contextSpins[0] === spin) {
+    addSpin(spin, { force = false } = {}) {
+        // Manual entries: treat an identical newest spin as a duplicate submission
+        if (!force && this.contextSpins.length > 0 && this.contextSpins[0] === spin) {
             return false;
         }
         
@@ -157,13 +338,31 @@ class ApiContextManager {
             this.contextSpins.pop();
         }
         
-        // Update sector streaks from spin history
-        sectorContext.calculateFromSpinHistory(this.contextSpins);
-        
-        // Update number streaks from spin history
-        numberContext.calculateFromSpinHistory(this.contextSpins);
+        this.lastSpin = spin;
+
+        // With API history loaded, step the long streaks on by one spin; recounting
+        // from the 50 kept spins would cut every streak off at 50.
+        if (sectorContext.dataSource === 'api') {
+            sectorContext.advanceWithSpin(spin);
+        } else {
+            sectorContext.calculateFromSpinHistory(this.contextSpins);
+        }
+        if (numberContext.dataSource === 'api') {
+            numberContext.advanceWithSpin(spin);
+        } else {
+            numberContext.calculateFromSpinHistory(this.contextSpins);
+        }
         
         return true;
+    }
+
+    /**
+     * Newest spins in the context (newest first)
+     * @param {number} count
+     * @returns {Array<number>}
+     */
+    getRecentSpins(count = 2) {
+        return this.contextSpins.slice(0, count);
     }
 
     /**
@@ -172,13 +371,16 @@ class ApiContextManager {
      */
     replaceContextSpins(spins) {
         this.contextSpins = spins.slice(0, 50);
-        this.lastSpin = spins[0] || null;
+        this.lastSpin = spins[0] ?? null;
         
-        // Update sector streaks from new spin history
-        sectorContext.calculateFromSpinHistory(this.contextSpins);
-        
-        // Update number streaks from new spin history
-        numberContext.calculateFromSpinHistory(this.contextSpins);
+        // API-calibrated streaks come from the full loaded history; only fall back
+        // to counting the kept spins when there is no API data
+        if (sectorContext.dataSource !== 'api') {
+            sectorContext.calculateFromSpinHistory(this.contextSpins);
+        }
+        if (numberContext.dataSource !== 'api') {
+            numberContext.calculateFromSpinHistory(this.contextSpins);
+        }
     }
 
     /**
@@ -290,7 +492,7 @@ class ApiContextManager {
     }
 
     /**
-     * Checks if 5+ year historical max data was received from API (sector)
+     * Checks if historical max data was derived from API history (sector)
      * @returns {boolean} True if API provided historical max values for sectors
      */
     hasHistoricalMaxData() {
@@ -298,7 +500,7 @@ class ApiContextManager {
     }
 
     /**
-     * Checks if 5+ year historical max data was received from API (number-level)
+     * Checks if historical max data was derived from API history (number-level)
      * @returns {boolean} True if API provided historical max values for numbers
      */
     hasNumberHistoricalMaxData() {
@@ -459,6 +661,9 @@ class ApiContextManager {
         this.lastDataQuality = null;
         this.historicalMaxReceived = false;
         this.numberHistoricalMaxReceived = false;
+        this.lastRoundId = null;
+        this.lastRoundTimestamp = null;
+        this.calibrationWindow = null;
         sectorContext.reset();
         numberContext.reset();
         // Note: currentProvider and currentTable are preserved
@@ -470,7 +675,7 @@ class ApiContextManager {
      */
     reset() {
         this.clearContext();
-        this.currentProvider = null;
+        this.currentProvider = 'evolution';
         this.currentTable = null;
         this.stopLivePolling();
         this.autoModeEnabled = false;

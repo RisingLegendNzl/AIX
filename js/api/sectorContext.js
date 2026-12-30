@@ -1,6 +1,6 @@
 // js/api/sectorContext.js - Sector Context Manager
 // Manages historical sector data for group confidence calibration
-// Uses 5+ year historical max data as normalization reference, NOT as predictor
+// Uses the longest absences seen in loaded table history as a normalization reference, NOT as predictor
 
 /**
  * IMPORTANT: This module provides CONTEXT, not PREDICTION.
@@ -46,8 +46,9 @@ export const SEVERITY_THRESHOLDS = {
     EXTREME: 1.0      // 85%+ of historical max
 };
 
-// Default historical max values (conservative estimates if API data unavailable)
-// These represent typical 5+ year maximums observed in European roulette
+// Default historical max values: conservative long-run bounds for European roulette.
+// Also used as a floor when API history is short, so a few hours of data cannot
+// make an ordinary streak look extreme.
 const DEFAULT_HISTORICAL_MAX = {
     red: 25,
     black: 25,
@@ -78,6 +79,38 @@ class SectorContextManager {
         // Track which sectors have API-provided max values vs defaults
         this.apiProvidedMaxSectors = new Set();
         this.apiDataTimestamp = null;
+
+        // Describes the API history the max values came from (set by apiContext)
+        this.calibrationWindow = null;
+    }
+
+    /**
+     * Records which stretch of table history the API max values describe
+     * @param {{rounds: number, label: string}|null} window
+     */
+    setCalibrationWindow(window) {
+        this.calibrationWindow = window;
+    }
+
+    /**
+     * Moves every sector streak on by one live spin, without re-reading history.
+     * Keeps long streaks accurate when only the newest spin is known.
+     * @param {number} spin
+     */
+    advanceWithSpin(spin) {
+        for (const sectorId in SECTOR_DEFINITIONS) {
+            if (SECTOR_DEFINITIONS[sectorId].numbers.includes(spin)) {
+                this.currentLossStreaks[sectorId] = 0;
+            } else {
+                const next = (this.currentLossStreaks[sectorId] || 0) + 1;
+                this.currentLossStreaks[sectorId] = next;
+                if (next > (this.historicalMax[sectorId] || 0)) {
+                    this.historicalMax[sectorId] = next;
+                }
+            }
+        }
+        this.lastUpdated = new Date();
+        this.isInitialized = true;
     }
 
     /**
@@ -121,7 +154,7 @@ class SectorContextManager {
                     if (SECTOR_DEFINITIONS[internalName]) {
                         this.currentLossStreaks[internalName] = sector.losses || 0;
                         if (sector.max && sector.max > 0) {
-                            this.historicalMax[internalName] = sector.max;
+                            this.historicalMax[internalName] = Math.max(sector.max, DEFAULT_HISTORICAL_MAX[internalName] || 0);
                             this.apiProvidedMaxSectors.add(internalName);
                         }
                     }
@@ -134,7 +167,7 @@ class SectorContextManager {
                     if (SECTOR_DEFINITIONS[internalName]) {
                         this.currentLossStreaks[internalName] = data.losses || data.current || 0;
                         if (data.max && data.max > 0) {
-                            this.historicalMax[internalName] = data.max;
+                            this.historicalMax[internalName] = Math.max(data.max, DEFAULT_HISTORICAL_MAX[internalName] || 0);
                             this.apiProvidedMaxSectors.add(internalName);
                         }
                     }
@@ -409,8 +442,10 @@ class SectorContextManager {
         if (this.dataSource === 'api' && apiCount === totalCount) {
             return {
                 status: 'full_api',
-                label: 'Full API Data (5+ Years)',
-                description: 'Historical max data for all 12 sectors from 5+ year API',
+                label: 'Calibrated from table history',
+                description: this.calibrationWindow?.label
+                    ? `Longest absences for all 12 sectors across ${this.calibrationWindow.label}`
+                    : 'Longest absences for all 12 sectors from loaded table history',
                 isApiCalibrated: true,
                 confidence: 'high',
                 timestamp: this.apiDataTimestamp
@@ -489,7 +524,7 @@ class SectorContextManager {
         return {
             headline: groupContext.contextDescription,
             description: dataStatus.isApiCalibrated
-                ? 'Calibrated with 5+ years of historical sector data'
+                ? `Calibrated with ${this.calibrationWindow?.label || 'loaded table history'}`
                 : 'Using session data with default historical bounds',
             details,
             disclaimer: 'Historical patterns provide context only, not prediction. Each spin is independent.',
@@ -510,6 +545,7 @@ class SectorContextManager {
         this.isInitialized = false;
         this.apiProvidedMaxSectors.clear();
         this.apiDataTimestamp = null;
+        this.calibrationWindow = null;
     }
 }
 

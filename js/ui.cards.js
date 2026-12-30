@@ -6,7 +6,7 @@ import * as config from './config.js';
 import * as state from './state.js';
 import * as analysis from './analysis.js';
 import { apiContext } from './api/apiContextManager.js';
-import { dom, showPatternAlert, hidePatternAlert } from './ui.helpers.js';
+import { dom, showPatternAlert, hidePatternAlert, getRouletteNumberColor } from './ui.helpers.js';
 
 // --- PARAMETER DEFINITIONS ---
 export const parameterDefinitions = {
@@ -128,9 +128,15 @@ export function drawRouletteWheel(resultNum, lastWinning) {
     const centerX = 150;
     const centerY = 150;
     const redNumbers = [1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36];
+    const COLORS = { red: '#D3382D', black: '#121314', green: '#1F9D57', rim: '#0B281F', hub: '#10362A', line: 'rgba(238,235,221,0.35)', marker: '#F2C14E', lastWin: '#EEEBDD' };
 
-    let svgContent = `<svg viewBox="0 0 300 300" class="mx-auto" style="max-width: 280px;">`;
-    svgContent += `<circle cx="${centerX}" cy="${centerY}" r="${radius + 10}" fill="#1a1a2e"/>`;
+    const wrappedResultNum = (resultNum !== null && !isNaN(resultNum)) ? wrapBaseNumber(resultNum) : null;
+    const labelParts = ['European roulette wheel'];
+    if (wrappedResultNum !== null) labelParts.push(`calculated result ${wrappedResultNum} marked in gold`);
+    if (lastWinning !== null && lastWinning !== undefined) labelParts.push(`last winning number ${lastWinning} marked in white`);
+
+    let svgContent = `<svg viewBox="0 0 300 300" role="img" aria-label="${labelParts.join(', ')}">`;
+    svgContent += `<circle cx="${centerX}" cy="${centerY}" r="${radius + 10}" fill="${COLORS.rim}"/>`;
 
     const anglePerSlot = (2 * Math.PI) / wheelSize;
     rouletteWheel.forEach((num, i) => {
@@ -141,97 +147,119 @@ export function drawRouletteWheel(resultNum, lastWinning) {
         const x2 = centerX + radius * Math.cos(endAngle);
         const y2 = centerY + radius * Math.sin(endAngle);
 
-        let fillColor = '#16a34a';
-        if (num !== 0) fillColor = redNumbers.includes(num) ? '#dc2626' : '#1f2937';
+        let fillColor = COLORS.green;
+        if (num !== 0) fillColor = redNumbers.includes(num) ? COLORS.red : COLORS.black;
 
-        svgContent += `<path d="M ${centerX} ${centerY} L ${x1} ${y1} A ${radius} ${radius} 0 0 1 ${x2} ${y2} Z" fill="${fillColor}" stroke="#e5e7eb" stroke-width="0.5"/>`;
+        svgContent += `<path d="M ${centerX} ${centerY} L ${x1} ${y1} A ${radius} ${radius} 0 0 1 ${x2} ${y2} Z" fill="${fillColor}" stroke="${COLORS.line}" stroke-width="0.6"/>`;
 
         const textAngle = startAngle + anglePerSlot / 2;
-        const textRadius = radius - 20;
+        const textRadius = radius - 16;
         const textX = centerX + textRadius * Math.cos(textAngle);
         const textY = centerY + textRadius * Math.sin(textAngle);
-        svgContent += `<text x="${textX}" y="${textY}" fill="white" font-size="9" font-weight="bold" text-anchor="middle" dominant-baseline="central">${num}</text>`;
+        const rotation = (textAngle * 180 / Math.PI) + 90;
+        const isResult = num === wrappedResultNum;
+        svgContent += `<text x="${textX}" y="${textY}" fill="${isResult ? COLORS.marker : '#FFFFFF'}" font-size="${isResult ? 12 : 10}" font-weight="700" font-family="Big Shoulders Display, Arial Narrow, sans-serif" text-anchor="middle" dominant-baseline="central" transform="rotate(${rotation} ${textX} ${textY})">${num}</text>`;
     });
-
-    // Wrap resultNum if it exceeds valid range
-    const wrappedResultNum = (resultNum !== null && !isNaN(resultNum)) ? wrapBaseNumber(resultNum) : null;
 
     if (wrappedResultNum !== null && rouletteWheel.includes(wrappedResultNum)) {
         const resultIndex = rouletteWheel.indexOf(wrappedResultNum);
         const resultAngle = resultIndex * anglePerSlot - Math.PI / 2 + anglePerSlot / 2;
-        const markerRadius = radius + 5;
+        const markerRadius = radius + 3;
         const markerX = centerX + markerRadius * Math.cos(resultAngle);
         const markerY = centerY + markerRadius * Math.sin(resultAngle);
-        svgContent += `<circle cx="${markerX}" cy="${markerY}" r="8" fill="#facc15" stroke="#1f2937" stroke-width="2"/>`;
+        svgContent += `<circle cx="${markerX}" cy="${markerY}" r="7" fill="${COLORS.marker}" stroke="${COLORS.rim}" stroke-width="2"/>`;
     }
 
-    if (lastWinning !== null && rouletteWheel.includes(lastWinning)) {
+    if (lastWinning !== null && lastWinning !== undefined && rouletteWheel.includes(lastWinning)) {
         const lastWinIndex = rouletteWheel.indexOf(lastWinning);
         const lastWinAngle = lastWinIndex * anglePerSlot - Math.PI / 2 + anglePerSlot / 2;
         const lastWinMarkerRadius = radius - 40;
         const lastWinMarkerX = centerX + lastWinMarkerRadius * Math.cos(lastWinAngle);
         const lastWinMarkerY = centerY + lastWinMarkerRadius * Math.sin(lastWinAngle);
-        svgContent += `<circle cx="${lastWinMarkerX}" cy="${lastWinMarkerY}" r="6" fill="#22d3ee" stroke="#0e7490" stroke-width="2"/>`;
+        svgContent += `<circle cx="${lastWinMarkerX}" cy="${lastWinMarkerY}" r="6" fill="${COLORS.lastWin}" stroke="${COLORS.rim}" stroke-width="2"/>`;
     }
 
-    svgContent += `<circle cx="${centerX}" cy="${centerY}" r="35" fill="#0f172a"/>`;
+    svgContent += `<circle cx="${centerX}" cy="${centerY}" r="62" fill="${COLORS.hub}" stroke="${COLORS.line}" stroke-width="1"/>`;
+    if (wrappedResultNum !== null) {
+        svgContent += `<text x="${centerX}" y="${centerY - 6}" fill="${COLORS.marker}" font-size="46" font-weight="800" font-family="Big Shoulders Display, Arial Narrow, sans-serif" text-anchor="middle" dominant-baseline="central">${wrappedResultNum}</text>`;
+        svgContent += `<text x="${centerX}" y="${centerY + 28}" fill="#B4C4B9" font-size="11" font-family="Instrument Sans, sans-serif" text-anchor="middle">result</text>`;
+    }
     svgContent += `</svg>`;
     dom.rouletteWheelContainer.innerHTML = svgContent;
 }
 
 export function updateRouletteLegend(recommendation) {
     if (!dom.rouletteLegend) return;
-    let legendHtml = `<span class="legend-item"><span class="legend-dot" style="background-color: #facc15;"></span> Result</span>`;
-    legendHtml += `<span class="legend-item"><span class="legend-dot" style="background-color: #22d3ee;"></span> Last Win</span>`;
+    let legendHtml = `<span class="legend-item"><span class="legend-dot" style="background-color: #F2C14E;"></span>Result</span>`;
+    legendHtml += `<span class="legend-item"><span class="legend-dot" style="background-color: #EEEBDD;"></span>Last win</span>`;
     dom.rouletteLegend.innerHTML = legendHtml;
 }
 
+/**
+ * Renders the results board: confirmed winning numbers, newest at the top,
+ * red to the left, black to the right and zero in the middle, like a table display.
+ */
+let lastStripTop = null;
+export function renderSpinStrip() {
+    const strip = document.getElementById('spinStrip');
+    if (!strip) return;
+    const log = state.confirmedWinsLog || [];
+    if (log.length === 0) {
+        strip.innerHTML = '<li class="spin-strip-empty">Results appear here as you log them.</li>';
+        lastStripTop = null;
+        return;
+    }
+    const recent = log.slice(-24).reverse();
+    const topKey = `${log.length}:${recent[0]}`;
+    const isNew = lastStripTop !== null && lastStripTop !== topKey;
+    lastStripTop = topKey;
+    strip.innerHTML = recent.map((num, i) => {
+        const color = getRouletteNumberColor(num);
+        return `<li class="spin-${color}${i === 0 && isNew ? ' is-new' : ''}">${num}</li>`;
+    }).join('');
+}
+
 export function renderHistory() {
+    renderSpinStrip();
     if (!dom.historyList) return;
     if (state.history.length === 0) {
-        dom.historyList.innerHTML = '<p class="text-gray-500 text-center">No history yet.</p>';
+        dom.historyList.innerHTML = '<li class="empty">No spins logged yet. Enter two numbers and calculate, or load history from a live table.</li>';
         return;
     }
     dom.historyList.innerHTML = '';
 
     const sortedHistory = [...state.history].sort((a, b) => b.id - a.id);
+    const groupLabel = (typeId) => {
+        const type = config.allPredictionTypes.find(t => t.id === typeId);
+        return type ? `<span class="group-name-${type.id}">${type.displayLabel}</span>` : typeId;
+    };
 
     sortedHistory.forEach(item => {
         const li = document.createElement('li');
-        li.className = 'history-item fade-in';
+        const status = item.status === 'success' ? 'is-success' : item.status === 'fail' ? 'is-fail' : 'is-pending';
+        li.className = `history-item ${status}`;
 
-        let stateBadgeClass = 'state-badge-pending';
-        let stateBadgeContent = '?';
-        if (item.status === 'success') {
-            stateBadgeClass = 'state-badge-success';
-            stateBadgeContent = item.winningNumber;
-        } else if (item.status === 'fail') {
-            stateBadgeClass = 'state-badge-fail';
-            stateBadgeContent = item.winningNumber;
-        }
+        const hasResult = item.winningNumber !== null && item.winningNumber !== undefined;
+        const chip = hasResult
+            ? `<span class="pocket pocket-${getRouletteNumberColor(item.winningNumber)}" aria-label="Winning number ${item.winningNumber}">${item.winningNumber}</span>`
+            : `<span class="pocket pocket-empty" aria-label="Waiting for result">?</span>`;
 
-        let hitTypesHtml = '';
-        if (item.hitTypes && item.hitTypes.length > 0) {
-            const hitTypeLabels = item.hitTypes.map(typeId => {
-                const type = config.allPredictionTypes.find(t => t.id === typeId);
-                return type ? `<span class="group-name-${type.id}">${type.displayLabel}</span>` : typeId;
-            }).join(', ');
-            hitTypesHtml = `<p class="text-sm text-green-600">Hit: ${hitTypeLabels}</p>`;
-        }
+        const lines = [];
 
-        let pocketDistanceHtml = '';
-        if (state.usePocketDistance && item.pocketDistance !== null && item.status === 'success') {
-            pocketDistanceHtml = `<p class="text-xs text-gray-500">Closest Pocket Distance: ${item.pocketDistance}</p>`;
-        }
-
-        let recommendedGroupHtml = '';
         if (item.recommendedGroupId) {
-            const recommendedType = config.allPredictionTypes.find(t => t.id === item.recommendedGroupId);
-            if (recommendedType) {
-                const wasCorrect = item.hitTypes && item.hitTypes.includes(item.recommendedGroupId);
-                const correctnessClass = wasCorrect ? 'text-green-600' : 'text-red-600';
-                recommendedGroupHtml = `<p class="text-xs ${correctnessClass}">Recommended: <span class="group-name-${recommendedType.id}">${recommendedType.displayLabel}</span></p>`;
-            }
+            const wasCorrect = item.hitTypes && item.hitTypes.includes(item.recommendedGroupId);
+            const outcome = !hasResult ? '' : wasCorrect ? ' <span class="ok">hit</span>' : ' <span class="miss">missed</span>';
+            lines.push(`<p class="history-meta">Recommended ${groupLabel(item.recommendedGroupId)}${outcome}</p>`);
+        }
+
+        if (item.hitTypes && item.hitTypes.length > 0) {
+            lines.push(`<p class="history-meta">Hit: ${item.hitTypes.map(groupLabel).join(', ')}</p>`);
+        } else if (hasResult) {
+            lines.push(`<p class="history-meta">No group hit</p>`);
+        }
+
+        if (state.usePocketDistance && item.pocketDistance !== null && item.status === 'success') {
+            lines.push(`<p class="history-meta">Closest pocket distance: ${item.pocketDistance}</p>`);
         }
 
         let aiDetailsHtml = '';
@@ -240,60 +268,46 @@ export function renderHistory() {
             let aiContentHtml = '';
 
             if (aiExplanation && aiExplanation.headline) {
-                const confidenceBadge = aiExplanation.confidence === 'high'
-                    ? '<span class="text-green-600 font-semibold">High Confidence</span>'
-                    : aiExplanation.confidence === 'medium'
-                    ? '<span class="text-blue-600 font-semibold">Medium Confidence</span>'
-                    : '<span class="text-gray-600 font-semibold">Low Confidence</span>';
-                
                 aiContentHtml = `
-                    <p class="text-sm font-semibold text-gray-700 mb-1">${aiExplanation.headline}</p>
-                    <p class="text-xs text-gray-500 mb-2">Based on last ${aiExplanation.windowSize} spins | ${confidenceBadge}</p>
-                    <ul class="text-xs text-gray-600 list-disc list-inside space-y-1">
-                        ${aiExplanation.bullets.map(bullet => `<li>${bullet}</li>`).join('')}
-                    </ul>
+                    <p class="ai-headline">${aiExplanation.headline}</p>
+                    <p>Last ${aiExplanation.windowSize} spins, ${aiExplanation.confidence} confidence</p>
+                    <ul>${aiExplanation.bullets.map(bullet => `<li>${bullet}</li>`).join('')}</ul>
                 `;
             } else if (state.isAiReady) {
-                aiContentHtml = `
-                    <p class="text-sm text-gray-600">AI prediction: ${((item.recommendationDetails.mlProbability || 0) * 100).toFixed(1)}% confidence</p>
-                    <p class="text-xs text-gray-500">Pattern analysis available after next calculation</p>
-                `;
+                aiContentHtml = `<p>AI probability: ${((item.recommendationDetails.mlProbability || 0) * 100).toFixed(1)}%. Pattern notes appear after the next calculation.</p>`;
             } else {
-                aiContentHtml = `<p class="text-sm text-gray-500">AI training in progress...</p>`;
+                aiContentHtml = `<p>The AI model is still training.</p>`;
             }
-            
+            const finalScore = Number(item.recommendationDetails.finalScore);
+
             aiDetailsHtml = `
-                <div class="ai-details-toggle" data-target="ai-details-${item.id}">Show AI Insights</div>
+                <button type="button" class="ai-details-toggle" data-target="ai-details-${item.id}" aria-expanded="false" aria-controls="ai-details-${item.id}">Show AI insights</button>
                 <div id="ai-details-${item.id}" class="ai-details-section">
                     ${aiContentHtml}
-                    <div class="mt-2 pt-2 border-t border-gray-200">
-                        <p class="text-xs text-gray-600"><strong>Primary Factor:</strong> ${item.recommendationDetails.primaryDrivingFactor || 'N/A'}</p>
-                        <p class="text-xs text-gray-600"><strong>Final Score:</strong> ${item.recommendationDetails.finalScore.toFixed(2)}</p>
-                    </div>
+                    <p>Primary factor: ${item.recommendationDetails.primaryDrivingFactor || 'none'}. Score ${Number.isFinite(finalScore) ? finalScore.toFixed(2) : '—'}.</p>
                 </div>
             `;
         }
 
         li.innerHTML = `
-            <div class="state-badge ${stateBadgeClass}">${stateBadgeContent}</div>
-            <div class="calculation-info">
-                <p>${item.num2} - ${item.num1} = <strong>${item.difference}</strong></p>
-                ${hitTypesHtml}
-                ${pocketDistanceHtml}
-                ${recommendedGroupHtml}
+            ${chip}
+            <div class="history-body">
+                <p class="history-calc">${item.num2} − ${item.num1} = <strong>${item.difference}</strong></p>
+                ${lines.join('')}
                 ${aiDetailsHtml}
             </div>
         `;
         dom.historyList.appendChild(li);
     });
 
-    document.querySelectorAll('.ai-details-toggle').forEach(toggle => {
+    dom.historyList.querySelectorAll('.ai-details-toggle').forEach(toggle => {
         toggle.addEventListener('click', (e) => {
-            const targetId = e.target.dataset.target;
-            const targetSection = document.getElementById(targetId);
+            const button = e.currentTarget;
+            const targetSection = document.getElementById(button.dataset.target);
             if (targetSection) {
-                targetSection.classList.toggle('open');
-                e.target.textContent = targetSection.classList.contains('open') ? 'Hide AI Insights' : 'Show AI Insights';
+                const open = targetSection.classList.toggle('open');
+                button.setAttribute('aria-expanded', String(open));
+                button.textContent = open ? 'Hide AI insights' : 'Show AI insights';
             }
         });
     });
@@ -301,52 +315,53 @@ export function renderHistory() {
 
 export function renderAnalysisList(neighbourScores) {
     if (!dom.analysisList) return;
-    dom.analysisList.innerHTML = '';
-    const sortedNumbers = Object.keys(neighbourScores).map(Number).sort((a, b) => neighbourScores[b].success - neighbourScores[a].success);
-    sortedNumbers.forEach(num => {
-        const score = neighbourScores[num].success;
-        if (score > 0.1) {
-            const li = document.createElement('li');
-            li.innerHTML = `<strong>${num}</strong>: Score ${score.toFixed(2)}`;
-            dom.analysisList.appendChild(li);
-        }
-    });
-    if (dom.analysisList.children.length === 0) {
-        dom.analysisList.innerHTML = '<li class="text-gray-500">No strong neighbour patterns yet.</li>';
+    const sortedNumbers = Object.keys(neighbourScores).map(Number)
+        .sort((a, b) => neighbourScores[b].success - neighbourScores[a].success)
+        .filter(num => neighbourScores[num].success > 0.1);
+
+    if (sortedNumbers.length === 0) {
+        dom.analysisList.innerHTML = '<li class="empty">No strong neighbour patterns yet.</li>';
+        return;
     }
+    dom.analysisList.innerHTML = sortedNumbers.map(num => {
+        const score = neighbourScores[num].success;
+        return `<li><span class="pocket pocket-sm pocket-${getRouletteNumberColor(num)}">${num}</span>${score.toFixed(2)}</li>`;
+    }).join('');
 }
 
 export function renderBoardState(boardStats) {
     if (!dom.boardStateAnalysis) return;
-    dom.boardStateAnalysis.innerHTML = '';
     let conclusion = '';
     let highestRate = 0;
 
-    state.activePredictionTypes.forEach(type => {
+    dom.boardStateAnalysis.innerHTML = state.activePredictionTypes.map(type => {
         const stats = boardStats[type.id] || { success: 0, total: 0 };
         const rate = stats.total > 0 ? (stats.success / stats.total) * 100 : 0;
-        const li = document.createElement('li');
-        li.innerHTML = `<span class="group-name-${type.id}">${type.displayLabel}</span>: <strong>${rate.toFixed(1)}%</strong>`;
-        dom.boardStateAnalysis.appendChild(li);
         if (rate > highestRate) {
             highestRate = rate;
-            conclusion = `<span class="group-name-${type.id}">${type.displayLabel}</span> is leading.`;
+            conclusion = `<span class="group-name-${type.id}">${type.displayLabel}</span> is leading at ${rate.toFixed(1)}%.`;
         }
-    });
+        return `
+            <li class="bar-row">
+                <div class="bar-row-head"><span class="group-name-${type.id}">${type.displayLabel}</span><strong>${rate.toFixed(1)}%</strong></div>
+                <div class="bar-track"><div class="bar-fill" style="width:${Math.min(100, rate).toFixed(1)}%"></div></div>
+            </li>`;
+    }).join('');
 
     if (dom.boardStateConclusion) {
-        dom.boardStateConclusion.innerHTML = highestRate > 0 ? conclusion : 'No strong board state conclusion yet.';
+        dom.boardStateConclusion.innerHTML = highestRate > 0 ? conclusion : 'No group is leading yet.';
     }
 }
 
 export function renderStrategyWeights() {
     if (!dom.strategyWeightsDisplay) return;
-    let html = '<ul class="text-sm">';
-    for (const [factor, influence] of Object.entries(state.adaptiveFactorInfluences)) {
-        html += `<li><strong>${factor}:</strong> ${influence.toFixed(3)}</li>`;
-    }
-    html += '</ul>';
-    dom.strategyWeightsDisplay.innerHTML = html;
+    const entries = Object.entries(state.adaptiveFactorInfluences);
+    const maxInfluence = Math.max(config.ADAPTIVE_LEARNING_RATES.MAX_INFLUENCE || 2, ...entries.map(([, v]) => v));
+    dom.strategyWeightsDisplay.innerHTML = `<ul class="bar-list">${entries.map(([factor, influence]) => `
+        <li class="bar-row">
+            <div class="bar-row-head"><span>${factor}</span><strong>${influence.toFixed(3)}</strong></div>
+            <div class="bar-track"><div class="bar-fill" style="width:${Math.max(2, Math.min(100, (influence / maxInfluence) * 100)).toFixed(1)}%"></div></div>
+        </li>`).join('')}</ul>`;
 }
 
 export function updateOptimizationStatus(message) {
@@ -405,23 +420,16 @@ export function showOptimizationComplete(payload) {
     
     if (dom.optimizationStatus) {
         const statusHtml = `
-            <div class="text-green-600 font-semibold">Optimization Complete</div>
-            <div class="text-sm text-gray-600 mt-1">
-                Confidence: <strong>${confidence.level}</strong> - ${confidence.description}
-            </div>
-            <div class="text-sm text-gray-600">
-                Performance: <strong>${performance.description}</strong> (${performance.percentile}th percentile)
-            </div>
+            <span class="opt-status-title">Optimization finished.</span>
+            Confidence <strong>${confidence.level}</strong>: ${confidence.description.toLowerCase()}.
+            Performance <strong>${performance.description}</strong> (${performance.percentile}th percentile).
         `;
         dom.optimizationStatus.innerHTML = statusHtml;
     }
     
     if (dom.optimizationResult) dom.optimizationResult.classList.remove('hidden');
     if (dom.bestFitnessResult) {
-        dom.bestFitnessResult.innerHTML = `
-            <span class="text-lg font-bold">${confidence.level}</span>
-            <span class="text-sm text-gray-600 ml-2">(${performance.description})</span>
-        `;
+        dom.bestFitnessResult.innerHTML = `<strong>${confidence.level}</strong> (${performance.description})`;
     }
     if (dom.startOptimizationButton) dom.startOptimizationButton.disabled = false;
     if (dom.stopOptimizationButton) dom.stopOptimizationButton.disabled = true;
@@ -441,9 +449,9 @@ export function updateOptimizerDebugPanel(debugMetrics) {
     const { perGroupStats, totalSimulations, currentSeed } = debugMetrics;
     
     let html = '';
-    html += `<div class="debug-stat-row"><span class="debug-stat-label">Total Simulations:</span><span class="debug-stat-value">${totalSimulations || 0}</span></div>`;
-    html += `<div class="debug-stat-row"><span class="debug-stat-label">Deterministic Seed:</span><span class="debug-stat-value">${currentSeed || 'N/A'}</span></div>`;
-    html += '<div class="mt-3 mb-2 text-xs font-semibold text-gray-600">Per-Group Stats:</div>';
+    html += `<div class="debug-stat-row"><span class="debug-stat-label">Simulations run</span><span class="debug-stat-value">${totalSimulations || 0}</span></div>`;
+    html += `<div class="debug-stat-row"><span class="debug-stat-label">Seed</span><span class="debug-stat-value">${currentSeed || '—'}</span></div>`;
+    html += '<p class="debug-subhead">Per group</p>';
     
     if (perGroupStats && Object.keys(perGroupStats).length > 0) {
         for (const groupId in perGroupStats) {
@@ -454,13 +462,13 @@ export function updateOptimizerDebugPanel(debugMetrics) {
             const winRate = stats.plays > 0 ? ((stats.wins / stats.plays) * 100).toFixed(1) : '0.0';
             const groupLabel = type.displayLabel || groupId;
             
-            html += `<div class="debug-stat-row" style="border-left: 3px solid ${type.textColor || '#666'}">`;
-            html += `<span class="debug-stat-label">${groupLabel}:</span>`;
+            html += `<div class="debug-stat-row">`;
+            html += `<span class="debug-stat-label group-name-${groupId}">${groupLabel}</span>`;
             html += `<span class="debug-stat-value">${stats.wins} wins / ${stats.losses} losses (${winRate}%)</span>`;
             html += `</div>`;
         }
     } else {
-        html += '<div class="text-gray-400 text-center py-2 text-sm">No group stats yet</div>';
+        html += '<p class="empty">No group stats yet.</p>';
     }
     
     dom.optimizerDebugData.innerHTML = html;
@@ -480,26 +488,21 @@ function generateSectorContextHtml(sectorContext) {
         return '';
     }
 
-    const dataSourceLabel = sectorContext.dataSource === 'api' 
-        ? '<span class="text-green-600 text-xs font-semibold">5+ Year Data</span>'
-        : '<span class="text-yellow-600 text-xs font-semibold">Session Data</span>';
+    const window = apiContext.getCalibrationWindow();
+    const dataSourceLabel = sectorContext.dataSource === 'api'
+        ? (window?.label ? `Table history, ${window.label}` : 'Table history')
+        : 'Session data';
 
-    const severityColor = sectorContext.aggregateSeverity > 0.7 ? 'text-red-600'
-        : sectorContext.aggregateSeverity > 0.5 ? 'text-yellow-600'
-        : 'text-gray-600';
+    const severityClass = sectorContext.aggregateSeverity > 0.7 ? 'sev-high'
+        : sectorContext.aggregateSeverity > 0.5 ? 'sev-mid'
+        : '';
 
     return `
-        <div class="mt-3 pt-3 border-t border-gray-200">
-            <div class="flex items-center justify-between mb-2">
-                <span class="text-xs font-semibold text-gray-500">Sector Context</span>
-                ${dataSourceLabel}
-            </div>
-            <p class="text-xs ${severityColor}">${sectorContext.contextDescription || 'No sector context available'}</p>
+        <div class="context-note">
+            <div class="context-note-head"><span>Streak context</span><span class="fine-print">${dataSourceLabel}</span></div>
+            <p class="${severityClass}">${sectorContext.contextDescription || 'No sector context available.'}</p>
             ${sectorContext.dominantSector ? `
-                <p class="text-xs text-gray-500 mt-1">
-                    Dominant: ${sectorContext.dominantSector.name} 
-                    (${(sectorContext.dominantSector.ratio * 100).toFixed(0)}% of historical max)
-                </p>
+                <p>Main sector: ${sectorContext.dominantSector.name}, at ${(sectorContext.dominantSector.ratio * 100).toFixed(0)}% of its longest absence.</p>
             ` : ''}
         </div>
     `;
@@ -564,7 +567,7 @@ export async function updateMainRecommendationDisplay() {
 
     if (isNaN(num1Val) || isNaN(num2Val)) {
         console.log("updateMainRecommendationDisplay: Invalid inputs detected. Showing placeholder message.");
-        dom.resultDisplay.innerHTML = `<p class="text-red-600 font-medium text-center">Please enter two valid numbers to see a recommendation.</p>`;
+        dom.resultDisplay.innerHTML = `<p class="empty">Enter the two previous numbers to see a recommendation.</p>`;
         dom.resultDisplay.classList.remove('hidden');
         hidePatternAlert();
         return;
@@ -573,110 +576,78 @@ export async function updateMainRecommendationDisplay() {
     const recommendation = await getRecommendationDataForDisplay(num1Val, num2Val);
     console.log("updateMainRecommendationDisplay: Got recommendation data.");
 
-    // Build detailed recommendation section
-    let recommendationHtml = '<h3 class="text-lg font-bold text-gray-800 mb-2">Recommendation</h3>';
-    
+    const signalKey = (recommendation.signal || '').toLowerCase().includes('strong') ? 'strong'
+        : (recommendation.signal || '').toLowerCase().includes('avoid') ? 'avoid'
+        : (recommendation.signal || '').toLowerCase().includes('play') ? 'play'
+        : 'wait';
+    const signalText = recommendation.signal || 'Wait';
+
+    let recommendationHtml = '';
+
     if (recommendation.detailedExplanation) {
         const exp = recommendation.detailedExplanation;
-        const confidenceBadgeColor = exp.confidence === 'high' ? 'bg-green-100 text-green-800' 
-            : exp.confidence === 'medium' ? 'bg-blue-100 text-blue-800'
-            : 'bg-gray-100 text-gray-800';
-        
-        // Check if sector context is available
         const sectorContextHtml = exp.sectorContext ? generateSectorContextHtml(exp.sectorContext) : '';
-        
-        recommendationHtml += `
-            <div class="bg-white border-2 border-gray-200 rounded-lg p-4 mb-4">
-                <div class="mb-3">
-                    <h4 class="text-base font-bold text-gray-900 mb-1">${exp.headline}</h4>
-                    <div class="flex items-center gap-2 text-xs">
-                        <span class="text-gray-600">Based on last ${exp.windowSize} spins</span>
-                        <span class="px-2 py-0.5 rounded-full ${confidenceBadgeColor} font-semibold uppercase">${exp.confidence} confidence</span>
-                    </div>
+
+        recommendationHtml = `
+            <section class="reco" aria-label="Recommendation">
+                <p class="reco-signal" data-signal="${signalKey}">${signalText}</p>
+                <h2 class="reco-headline">${exp.headline}</h2>
+                <p class="reco-sub">
+                    <span>Based on the last ${exp.windowSize} spins</span>
+                    <span class="badge" data-level="${exp.confidence}">${exp.confidence} confidence</span>
+                </p>
+                <div class="reco-body">
+                    <ul class="reco-points">
+                        ${exp.bullets.map(bullet => `<li>${bullet}</li>`).join('')}
+                    </ul>
+                    <dl class="reco-facts">
+                        <div><dt>Primary factor</dt><dd>${exp.primaryFactor}</dd></div>
+                        <div><dt>Score</dt><dd>${exp.finalScore}</dd></div>
+                        <div><dt>Runner-up</dt><dd>${exp.runnerUpGroup} (${exp.scoreGap}% behind)</dd></div>
+                        ${exp.recentPerformance ? `<div><dt>Recent record</dt><dd>${exp.recentPerformance.hits} of ${exp.recentPerformance.total} (${exp.recentPerformance.hitRate}%)</dd></div>` : ''}
+                    </dl>
+                    ${sectorContextHtml}
                 </div>
-                
-                <div class="space-y-1.5 mb-3">
-                    ${exp.bullets.map(bullet => `
-                        <div class="flex items-start gap-2">
-                            <span class="text-indigo-500 mt-0.5">-</span>
-                            <span class="text-sm text-gray-700">${bullet}</span>
-                        </div>
-                    `).join('')}
-                </div>
-                
-                <div class="pt-3 border-t border-gray-200 grid grid-cols-2 gap-2 text-xs">
-                    <div>
-                        <span class="text-gray-500">Primary Factor:</span>
-                        <span class="font-semibold text-gray-800 ml-1">${exp.primaryFactor}</span>
-                    </div>
-                    <div>
-                        <span class="text-gray-500">Final Score:</span>
-                        <span class="font-semibold text-gray-800 ml-1">${exp.finalScore}</span>
-                    </div>
-                    <div>
-                        <span class="text-gray-500">Runner-up:</span>
-                        <span class="font-semibold text-gray-800 ml-1">${exp.runnerUpGroup} (${exp.scoreGap}% gap)</span>
-                    </div>
-                    ${exp.recentPerformance ? `
-                        <div>
-                            <span class="text-gray-500">Recent:</span>
-                            <span class="font-semibold text-gray-800 ml-1">${exp.recentPerformance.hits}/${exp.recentPerformance.total} (${exp.recentPerformance.hitRate}%)</span>
-                        </div>
-                    ` : ''}
-                </div>
-                
-                ${sectorContextHtml}
-            </div>
+            </section>
         `;
     } else {
-        // Fallback to basic recommendation HTML
-        recommendationHtml += `
-            <div class="result-display p-4 bg-gray-50 border border-gray-200 rounded-lg mb-4 text-center">
-                ${recommendation.html}
-            </div>
+        recommendationHtml = `
+            <section class="reco" aria-label="Recommendation">
+                <p class="reco-signal" data-signal="${signalKey}">${signalText}</p>
+                <div class="reco-fallback">${recommendation.html}</div>
+            </section>
         `;
     }
 
     let fullResultHtml = recommendationHtml + `
-        <h3 class="text-lg font-bold text-gray-800 mb-2">Calculation Groups</h3>
-        <div class="space-y-2">
+        <div>
+            <h3 class="groups-head">Calculation groups</h3>
+            <div class="groups">
     `;
 
     const trendStats = calculateTrendStats(state.history, config.STRATEGY_CONFIG, state.activePredictionTypes, config.allPredictionTypes, config.terminalMapping, config.rouletteWheel);
     const boardStats = getBoardStateStats(state.history, config.STRATEGY_CONFIG, state.activePredictionTypes, config.allPredictionTypes, config.terminalMapping, config.rouletteWheel);
 
-    // FIX: Now ALL active prediction types are rendered - base numbers > 36 are wrapped
+    // ALL active prediction types are rendered - base numbers > 36 are wrapped
     state.activePredictionTypes.forEach(type => {
         const predictionTypeDefinition = config.allPredictionTypes.find(t => t.id === type.id);
         if (!predictionTypeDefinition) return;
 
         const rawBaseNum = predictionTypeDefinition.calculateBase(num1Val, num2Val);
-        
-        // FIX: Wrap base numbers instead of skipping them
-        // Only skip if the raw base is negative (which shouldn't happen with current formulas)
         const baseNum = wrapBaseNumber(rawBaseNum);
-        
-        // Show original calculation and wrapped result if different
         const showWrapped = rawBaseNum !== baseNum;
-        
-        // Add indicator if this is the recommended group
-        let groupNameDisplay = type.displayLabel;
-        if (recommendation.bestCandidate && type.id === recommendation.bestCandidate.type.id) {
-            groupNameDisplay += '<span class="recommended-indicator">REC</span>';
-        }
+        const isRecommended = !!(recommendation.bestCandidate && type.id === recommendation.bestCandidate.type.id);
 
         const terminals = config.terminalMapping?.[baseNum] || [];
-
         const streak = trendStats.currentStreaks[type.id] || 0;
-        let confirmedByHtml = '';
-        if (streak >= 2) {
-            confirmedByHtml = ` <strong style="color: #16a34a;">- Confirmed by ${streak}</strong>`;
-        }
-
         const stats = boardStats[type.id] || { success: 0, total: 0 };
         const hitRate = stats.total > 0 ? (stats.success / stats.total) * 100 : 0;
 
-        let pocketDistanceHtml = '';
+        const statParts = [`<span>Hit rate <strong>${hitRate.toFixed(1)}%</strong></span>`];
+        if (streak >= 2) {
+            statParts.push(`<span class="confirmed">Confirmed by ${streak}</span>`);
+        }
+
         if (state.usePocketDistance && lastWinning !== null) {
             const hitZone = getHitZone(baseNum, terminals, lastWinning, state.useDynamicTerminalNeighbourCount, config.terminalMapping, config.rouletteWheel);
             let minDist = Infinity;
@@ -685,53 +656,36 @@ export async function updateMainRecommendationDisplay() {
                 if (dist < minDist) minDist = dist;
             });
             if (minDist !== Infinity) {
-                pocketDistanceHtml = `<span class="ml-2">| PD: <strong>${minDist}</strong></span>`;
+                statParts.push(`<span>Pocket distance <strong>${minDist}</strong></span>`);
             }
         }
 
-        // Get sector context for this group if available
-        let groupSectorHtml = '';
         if (apiContext.hasSectorData()) {
             const hitZone = getHitZone(baseNum, terminals, lastWinning, state.useDynamicTerminalNeighbourCount, config.terminalMapping, config.rouletteWheel);
             const sc = apiContext.getGroupSectorContext(hitZone);
             if (sc && sc.hasContext && sc.dominantSector) {
-                const severityColor = sc.dominantSector.ratio > 0.7 ? 'text-red-600' 
-                    : sc.dominantSector.ratio > 0.5 ? 'text-yellow-600' 
-                    : 'text-gray-500';
-                groupSectorHtml = `<span class="${severityColor} text-xs ml-2">Sector: ${sc.dominantSector.severity?.description || 'normal'}</span>`;
+                const severityClass = sc.dominantSector.ratio > 0.7 ? 'sector-high'
+                    : sc.dominantSector.ratio > 0.5 ? 'sector-mid'
+                    : '';
+                statParts.push(`<span class="${severityClass}">Sector ${sc.dominantSector.severity?.description || 'normal'}</span>`);
             }
         }
 
-        // Show wrapped indicator if the base number was wrapped
-        const wrappedIndicator = showWrapped 
-            ? `<span class="text-xs text-purple-600 ml-2">(${rawBaseNum} -> ${baseNum})</span>` 
+        const wrappedIndicator = showWrapped
+            ? `<span class="group-wrapped">${rawBaseNum} wraps to ${baseNum}</span>`
             : '';
 
         fullResultHtml += `
-            <div class="p-3 rounded-lg border" style="border-color: ${type.textColor || '#e2e8f0'};">
-                <strong style="color: ${type.textColor || '#1f2937'};">${groupNameDisplay} (Base: ${baseNum})</strong>${wrappedIndicator}
-                <p class="text-sm text-gray-600">Terminals: ${terminals.join(', ') || 'None'}${confirmedByHtml}${groupSectorHtml}</p>
-                <div class="group-stats">
-                    <span>Hit Rate: <strong>${hitRate.toFixed(1)}%</strong></span>
-                    ${pocketDistanceHtml}
-                </div>
-            </div>
+            <article class="group${isRecommended ? ' is-recommended' : ''}" aria-label="${type.displayLabel}${isRecommended ? ', recommended' : ''}">
+                <span class="pocket group-base pocket-${getRouletteNumberColor(baseNum)}" title="Base number">${baseNum}</span>
+                <p class="group-name"><span class="group-name-${type.id}">${type.displayLabel}</span>${isRecommended ? '<span class="group-flag">Recommended</span>' : ''}${wrappedIndicator}</p>
+                <p class="group-terminals">Terminals ${terminals.length ? terminals.map(t => `<span class="terminal-num">${t}</span>`).join(' ') : 'none'}</p>
+                <p class="group-stats">${statParts.join('')}</p>
+            </article>
         `;
     });
 
-    fullResultHtml += '</div>';
-    
-    // Add historical data indicator if sector data is available
-    if (apiContext.hasSectorData()) {
-        fullResultHtml += `
-            <div class="mt-4 p-2 bg-indigo-50 border border-indigo-200 rounded-lg text-xs text-indigo-700 flex items-center">
-                <svg class="w-4 h-4 mr-2 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"></path>
-                </svg>
-                <span>Historical sector data (5+ years) is being used to calibrate confidence. This provides context, not prediction.</span>
-            </div>
-        `;
-    }
+    fullResultHtml += '</div></div>';
     
     dom.resultDisplay.innerHTML = fullResultHtml;
     dom.resultDisplay.classList.remove('hidden');
@@ -769,7 +723,7 @@ function createSlider(containerId, label, paramObj, paramName) {
     sliderGroup.innerHTML = `
         <label for="${id}">${label}</label>
         <input type="range" id="${id}" min="${min}" max="${max}" step="${step}" value="${paramObj[paramName]}">
-        <input type="number" id="${id}Input" min="${min}" max="${max}" step="${step}" value="${paramObj[paramName]}" class="form-input text-sm">
+        <input type="number" id="${id}Input" min="${min}" max="${max}" step="${step}" value="${paramObj[paramName]}" aria-label="${label} value">
     `;
     container.appendChild(sliderGroup);
 
@@ -807,10 +761,10 @@ export function initializeAdvancedSettingsUI() {
     const adaptiveInfluenceContainer = document.getElementById('adaptiveInfluenceSliders');
     const warningParametersContainer = document.getElementById('warningParametersSliders');
 
-    strategyLearningRatesContainer.innerHTML = '<h3>Strategy Learning Rates</h3>';
-    patternThresholdsContainer.innerHTML = '<h3>Pattern & Trigger Thresholds</h3>';
-    adaptiveInfluenceContainer.innerHTML = '<h3>Adaptive Influence Learning</h3>';
-    if (warningParametersContainer) warningParametersContainer.innerHTML = '<h3>Table Change Warning Parameters</h3>';
+    strategyLearningRatesContainer.innerHTML = '';
+    patternThresholdsContainer.innerHTML = '';
+    adaptiveInfluenceContainer.innerHTML = '';
+    if (warningParametersContainer) warningParametersContainer.innerHTML = '';
 
     createSlider('strategyLearningRatesSliders', 'Success Learn Rate', config.STRATEGY_CONFIG, 'learningRate_success');
     createSlider('strategyLearningRatesSliders', 'Failure Learn Rate', config.STRATEGY_CONFIG, 'learningRate_failure');

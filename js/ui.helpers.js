@@ -77,7 +77,10 @@ export function getRouletteNumberColor(num) {
 export function toggleGuide(contentId) {
     const content = document.getElementById(contentId);
     if (content) {
-        content.classList.toggle('open');
+        const open = content.classList.toggle('open');
+        document.querySelectorAll(`[aria-controls="${contentId}"]`).forEach(control => {
+            control.setAttribute('aria-expanded', String(open));
+        });
     }
 }
 
@@ -106,66 +109,38 @@ export function updateApiLiveButtonState(isPollingActive) {
     if (!dom.apiLiveButton) return;
     
     if (isPollingActive) {
-        dom.apiLiveButton.textContent = 'Stop Live';
+        dom.apiLiveButton.textContent = 'Stop live';
         dom.apiLiveButton.classList.remove('btn-primary');
         dom.apiLiveButton.classList.add('btn-danger');
     } else {
-        dom.apiLiveButton.textContent = 'Live';
+        dom.apiLiveButton.textContent = 'Go live';
         dom.apiLiveButton.classList.remove('btn-danger');
         dom.apiLiveButton.classList.add('btn-primary');
     }
 }
 
 /**
- * Updates the historical data indicator in the UI
- * @param {Object} status - Status object from apiContext.getDataSourceStatus()
+ * Updates the calibration indicator in the live panel
+ * @param {Object|null} status - Status object from apiContext.getDataSourceStatus()
  */
 export function updateHistoricalDataIndicator(status) {
     if (!dom.historicalDataIndicator) return;
-    
-    let indicatorHtml = '';
-    let indicatorClass = '';
-    
-    if (!status || status.status === 'not_initialized') {
-        indicatorHtml = `
-            <div class="flex items-center text-gray-400">
-                <svg class="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8.228 9c.549-1.165 2.03-2 3.772-2 2.21 0 4 1.343 4 3 0 1.4-1.278 2.575-3.006 2.907-.542.104-.994.54-.994 1.093m0 3h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path>
-                </svg>
-                <span class="text-xs">No data loaded</span>
-            </div>
-        `;
-        indicatorClass = 'bg-gray-50 border-gray-200';
-    } else if (status.isApiCalibrated) {
-        indicatorHtml = `
-            <div class="flex items-center text-green-700">
-                <svg class="w-4 h-4 mr-2 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"></path>
-                </svg>
-                <div>
-                    <span class="text-xs font-semibold">${status.label}</span>
-                    <span class="text-xs text-green-600 block">${status.description}</span>
-                </div>
-            </div>
-        `;
-        indicatorClass = 'bg-green-50 border-green-200';
-    } else {
-        indicatorHtml = `
-            <div class="flex items-center text-amber-700">
-                <svg class="w-4 h-4 mr-2 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path>
-                </svg>
-                <div>
-                    <span class="text-xs font-semibold">${status.label}</span>
-                    <span class="text-xs text-amber-600 block">${status.description}</span>
-                </div>
-            </div>
-        `;
-        indicatorClass = 'bg-amber-50 border-amber-200';
+
+    let state = 'none';
+    let label = 'No table history loaded';
+    let detail = 'Streak context uses built-in long-run bounds until you load history.';
+
+    if (status && status.status !== 'not_initialized') {
+        label = status.label;
+        detail = status.description;
+        state = status.isApiCalibrated ? 'api' : 'session';
     }
-    
-    dom.historicalDataIndicator.innerHTML = indicatorHtml;
-    dom.historicalDataIndicator.className = `historical-data-indicator p-3 rounded-lg border ${indicatorClass}`;
+
+    dom.historicalDataIndicator.dataset.state = state;
+    dom.historicalDataIndicator.innerHTML = `
+        <span class="calibration-label">${label}</span>
+        <span class="calibration-detail">${detail}</span>
+    `;
 }
 
 // --- TRAINING LOG FUNCTIONS ---
@@ -177,14 +152,12 @@ export function renderTrainingLog() {
     if (!dom.trainingLogList) return;
     
     if (trainingLogEntries.length === 0) {
-        dom.trainingLogList.innerHTML = '<div class="text-gray-400 text-center py-4">No log entries yet</div>';
+        dom.trainingLogList.innerHTML = '<p class="empty">No log entries yet.</p>';
         return;
     }
     
     dom.trainingLogList.innerHTML = trainingLogEntries.map(entry => {
-        return `<div class="training-log-entry ${entry.type}">
-            <span class="text-gray-400">[${entry.timestamp}]</span> ${entry.message}
-        </div>`;
+        return `<div class="training-log-entry ${entry.type}"><span class="log-time">${entry.timestamp}</span>${entry.message}</div>`;
     }).join('');
 }
 
@@ -229,7 +202,8 @@ export function expandTrainingLog() {
         dom.trainingLogContent.classList.add('open');
     }
     if (dom.trainingLogToggle) {
-        dom.trainingLogToggle.textContent = 'Hide Log ^';
+        dom.trainingLogToggle.textContent = 'Hide log';
+        dom.trainingLogToggle.setAttribute('aria-expanded', 'true');
     }
 }
 
@@ -241,7 +215,8 @@ export function collapseTrainingLog() {
         dom.trainingLogContent.classList.remove('open');
     }
     if (dom.trainingLogToggle) {
-        dom.trainingLogToggle.textContent = 'Show Log v';
+        dom.trainingLogToggle.textContent = 'Show log';
+        dom.trainingLogToggle.setAttribute('aria-expanded', 'false');
     }
 }
 
@@ -276,8 +251,10 @@ export function initializeDomReferences() {
         'loadParametersLabel', 'parameterStatusMessage', 'submitResultButton', 'patternAlert',
         'warningParametersSliders',
         'optimizeCoreStrategyToggle', 'optimizeAdaptiveRatesToggle',
-        // API integration elements
-        'apiProviderSelect', 'apiTableSelect', 'apiAutoToggle', 'apiLiveButton', 
+        // Live table elements (Evolution Roulette Results API)
+        'apiConnectButton', 'apiTableBoard', 'apiPlanSummary', 'apiPollInfo',
+        'apiHistoryDepth', 'apiReplayCount', 'liveStatusPill', 'spinStrip',
+        'apiAutoToggle', 'apiLiveButton', 
         'apiRefreshButton', 'apiLoadHistoryButton', 'apiStatusMessage',
         // NEW: Historical data indicator
         'historicalDataIndicator',
@@ -288,4 +265,43 @@ export function initializeDomReferences() {
         'optimizerDebugToggle', 'optimizerDebugHeader', 'optimizerDebugContent', 'optimizerDebugData'
     ];
     elementIds.forEach(id => { if(document.getElementById(id)) dom[id] = document.getElementById(id) });
+}
+
+/**
+ * Wires the strategy desk tabs (WAI-ARIA tabs pattern, manual activation on click,
+ * arrow keys move between tabs). The chosen tab is remembered for the next visit.
+ */
+export function initDeskTabs() {
+    const tablist = document.querySelector('.desk-tabs');
+    if (!tablist) return;
+    const tabs = Array.from(tablist.querySelectorAll('[role="tab"]'));
+    const STORAGE_KEY = 'aixDeskTab';
+
+    const select = (tab, focus = false) => {
+        tabs.forEach(t => {
+            const selected = t === tab;
+            t.setAttribute('aria-selected', String(selected));
+            t.tabIndex = selected ? 0 : -1;
+            const panel = document.getElementById(t.getAttribute('aria-controls'));
+            if (panel) panel.hidden = !selected;
+        });
+        if (focus) tab.focus();
+        try { localStorage.setItem(STORAGE_KEY, tab.id); } catch { /* storage unavailable */ }
+    };
+
+    tabs.forEach(tab => tab.addEventListener('click', () => select(tab)));
+    tablist.addEventListener('keydown', (e) => {
+        const index = tabs.indexOf(document.activeElement);
+        if (index === -1) return;
+        const moves = { ArrowRight: 1, ArrowLeft: -1, Home: -index, End: tabs.length - 1 - index };
+        if (!(e.key in moves)) return;
+        e.preventDefault();
+        const next = (index + moves[e.key] + tabs.length) % tabs.length;
+        select(tabs[next], true);
+    });
+
+    let saved = null;
+    try { saved = localStorage.getItem(STORAGE_KEY); } catch { /* storage unavailable */ }
+    const initial = tabs.find(t => t.id === saved) || tabs[0];
+    select(initial);
 }

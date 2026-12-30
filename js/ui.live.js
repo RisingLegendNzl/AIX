@@ -1,0 +1,537 @@
+// js/ui.live.js - Live table panel (Evolution Roulette Results API)
+
+import * as evo from './api/evolutionApi.js';
+import { apiContext } from './api/apiContextManager.js';
+import { dom, addTrainingLogEntry, updateApiLiveButtonState, updateHistoricalDataIndicator, getRouletteNumberColor } from './ui.helpers.js';
+import { handleSubmitResult, handleNewCalculation, loadApiHistoryIntoApp } from './ui.events.js';
+import { updateMainRecommendationDisplay } from './ui.cards.js';
+
+const SELECTED_TABLE_KEY = 'aixSelectedTable';
+
+// Latest /v1/live entry per table_id, and the registry from /v1/meta
+let liveByTable = {};
+let tableRegistry = [...evo.TABLE_CATALOG];
+let tablesLoaded = false;
+let lastTickAt = null;
+let ageTimer = null;
+
+// --- Small helpers ---
+
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+
+/** Text from the API goes into HTML strings, so escape it */
+function esc(value) {
+    return String(value ?? '').replace(/[&<>"']/g, ch => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[ch]));
+}
+
+function formatCount(n) {
+    return Number.isFinite(n) ? n.toLocaleString() : '—';
+}
+
+/** "3 days", "5 hours", "40 minutes" for the span between two ISO times */
+function formatSpan(fromIso, toIso) {
+    const ms = Date.parse(toIso) - Date.parse(fromIso);
+    if (!Number.isFinite(ms) || ms <= 0) return 'a short stretch';
+    const minutes = ms / 60000;
+    if (minutes < 90) return `${Math.max(1, Math.round(minutes))} minutes`;
+    const hours = minutes / 60;
+    if (hours < 36) return `${Math.round(hours)} hours`;
+    return `${Math.round(hours / 24)} days`;
+}
+
+function formatAge(seconds) {
+    if (!Number.isFinite(seconds)) return '';
+    if (seconds < 60) return `${Math.round(seconds)} s ago`;
+    if (seconds < 3600) return `${Math.round(seconds / 60)} min ago`;
+    return `${Math.round(seconds / 3600)} h ago`;
+}
+
+function tableName(tableId) {
+    const t = tableRegistry.find(x => x.table_id === tableId);
+    return t ? t.table_name : tableId;
+}
+
+function setStatus(message, tone = 'neutral') {
+    if (!dom.apiStatusMessage) return;
+    dom.apiStatusMessage.textContent = message;
+    dom.apiStatusMessage.dataset.tone = tone;
+}
+
+function selectedTable() {
+    return apiContext.currentTable;
+}
+
+// --- Rendering ---
+
+function renderTableBoard() {
+    if (!dom.apiTableBoard) return;
+    const current = selectedTable();
+
+    dom.apiTableBoard.innerHTML = tableRegistry.map(t => {
+        const live = liveByTable[t.table_id];
+        const latest = live?.latest;
+        const isSelected = t.table_id === current;
+        const number = latest && Number.isInteger(latest.number) ? latest.number : null;
+        const color = number !== null ? getRouletteNumberColor(number) : 'empty';
+        let meta = tablesLoaded ? 'Closed now' : '';
+        if (live) {
+            const age = Number.isFinite(live.age_seconds) ? live.age_seconds : null;
+            meta = live.stale ? `Stale, ${formatAge(age)}` : formatAge(age);
+        }
+        const history = Number.isFinite(t.history_days) ? ` History kept ${t.history_days} days.` : '';
+        return `
+            <button type="button" role="radio" class="table-tile${isSelected ? ' is-selected' : ''}${live?.stale ? ' is-stale' : ''}"
+                aria-checked="${isSelected}" data-table-id="${esc(t.table_id)}" tabindex="${isSelected || (!current && t === tableRegistry[0]) ? 0 : -1}"
+                title="${esc(t.table_name)}.${history}">
+                <span class="pocket pocket-${color}" aria-hidden="true">${number ?? ''}</span>
+                <span class="table-tile-text">
+                    <span class="table-tile-name">${esc(t.table_name)}</span>
+                    <span class="table-tile-meta">${meta}</span>
+                </span>
+                <span class="sr-only">${number !== null ? `Latest number ${number}` : ''}</span>
+            </button>`;
+    }).join('');
+}
+
+function renderPlanSummary() {
+    if (!dom.apiPlanSummary) return;
+    const meta = apiContext.getMeta();
+    const plan = meta?.plan;
+    const usage = meta?.usage;
+    const q = evo.quota;
+
+    if (!plan && q.limit === null) {
+        dom.apiPlanSummary.innerHTML = '';
+        dom.apiPlanSummary.hidden = true;
+        return;
+    }
+
+    const limit = q.limit ?? plan?.requests_per_month ?? null;
+    const used = q.used ?? usage?.requests ?? null;
+    const remaining = q.remaining ?? (limit !== null && used !== null ? limit - used : null);
+    const tableMeta = tableRegistry.find(t => t.table_id === selectedTable());
+    const ends = plan?.ends_at ? new Date(plan.ends_at) : null;
+
+    const rows = [
+        ['Plan', plan?.name ? esc(plan.name) : 'RapidAPI'],
+        ['Requests', limit !== null
+            ? `${formatCount(remaining)} of ${formatCount(limit)} left`
+            : (used !== null ? `${formatCount(used)} used` : '—')],
+        ['History', tableMeta && Number.isFinite(tableMeta.history_days)
+            ? `${tableMeta.history_days} days for this table`
+            : (Number.isFinite(plan?.history_spins) ? `${formatCount(plan.history_spins)} rounds` : '—')],
+        ['Resets', q.resetAt ? q.resetAt.toLocaleDateString() : (ends && !isNaN(ends) ? ends.toLocaleDateString() : '—')]
+    ];
+
+    dom.apiPlanSummary.hidden = false;
+    dom.apiPlanSummary.innerHTML = rows.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('');
+}
+
+function renderPollInfo() {
+    if (!dom.apiPollInfo) return;
+    if (!selectedTable()) {
+        dom.apiPollInfo.textContent = '';
+        return;
+    }
+    const ms = evo.recommendedPollMs(apiContext.getMeta()?.plan);
+    const pace = `Live mode checks every ${evo.formatInterval(ms)}`;
+    const reason = ms > 60000
+        ? ' to stay inside your monthly requests. Rounds in between are filled in from history.'
+        : ' to stay inside your monthly requests.';
+    dom.apiPollInfo.textContent = pace + reason;
+}
+
+function renderLivePill(state, detail = '') {
+    if (!dom.liveStatusPill) return;
+    const table = selectedTable();
+    dom.liveStatusPill.dataset.state = state;
+    const label = {
+        off: table ? 'Not live' : 'No table',
+        live: 'Live',
+        stale: 'Feed paused',
+        retry: 'Reconnecting',
+        stopped: 'Stopped'
+    }[state] || state;
+    dom.liveStatusPill.innerHTML = `
+        <span class="live-dot" aria-hidden="true"></span>
+        <span class="live-pill-state">${label}</span>
+        ${table ? `<span class="live-pill-table">${esc(tableName(table))}</span>` : ''}
+        ${detail ? `<span class="live-pill-detail">${esc(detail)}</span>` : ''}`;
+}
+
+function refreshPillAge() {
+    if (!apiContext.isLivePollingActive() || !lastTickAt) return;
+    const entry = liveByTable[selectedTable()];
+    if (!entry) return;
+    const age = (entry.age_seconds || 0) + (Date.now() - lastTickAt) / 1000;
+    renderLivePill(entry.stale ? 'stale' : 'live', `last spin ${formatAge(age)}`);
+}
+
+function updateControls() {
+    const hasTable = !!selectedTable();
+    const auto = apiContext.isAutoModeEnabled();
+    if (dom.apiAutoToggle) dom.apiAutoToggle.disabled = !hasTable;
+    if (dom.apiRefreshButton) dom.apiRefreshButton.disabled = !hasTable;
+    if (dom.apiLoadHistoryButton) dom.apiLoadHistoryButton.disabled = !hasTable;
+    if (dom.apiLiveButton) dom.apiLiveButton.disabled = !hasTable || !auto;
+    if (dom.apiConnectButton) dom.apiConnectButton.textContent = tablesLoaded ? 'Refresh tables' : 'Load tables';
+    renderPollInfo();
+}
+
+// --- Actions ---
+
+async function loadTables() {
+    const button = dom.apiConnectButton;
+    if (button) { button.disabled = true; button.setAttribute('aria-busy', 'true'); }
+    setStatus('Loading tables…');
+
+    try {
+        const [meta, live] = await Promise.all([
+            evo.getMeta().catch(error => ({ error })),
+            evo.getLive()
+        ]);
+
+        if (!meta.error) {
+            apiContext.setMeta(meta);
+            tableRegistry = meta.tables.map(t => ({
+                table_id: t.table_id,
+                table_name: t.table_name || t.table_id,
+                history_days: t.history_days
+            }));
+        }
+
+        liveByTable = Object.fromEntries(live.tables.map(t => [t.table_id, t]));
+        // Tables that are live but missing from the registry still get a tile
+        for (const t of live.tables) {
+            if (!tableRegistry.some(r => r.table_id === t.table_id)) {
+                tableRegistry.push({ table_id: t.table_id, table_name: t.table_name || t.table_id });
+            }
+        }
+        tablesLoaded = true;
+        lastTickAt = Date.now();
+
+        renderTableBoard();
+        renderPlanSummary();
+        updateControls();
+
+        const open = live.tables.length;
+        setStatus(selectedTable()
+            ? `${open} tables open. ${tableName(selectedTable())} selected.`
+            : `${open} tables open. Choose one to follow.`);
+        if (meta.error) {
+            addTrainingLogEntry('warning', `Plan details unavailable: ${evo.describeError(meta.error)}`);
+        }
+    } catch (error) {
+        setStatus(evo.describeError(error), 'error');
+        addTrainingLogEntry('error', `Loading tables failed: ${evo.describeError(error)}`);
+    } finally {
+        if (button) { button.disabled = false; button.removeAttribute('aria-busy'); }
+        updateControls();
+    }
+}
+
+function selectTable(tableId) {
+    if (!tableId || tableId === selectedTable()) return;
+    const wasLive = apiContext.isLivePollingActive();
+    apiContext.setContext('evolution', tableId);
+    try { localStorage.setItem(SELECTED_TABLE_KEY, tableId); } catch { /* storage unavailable */ }
+
+    updateHistoricalDataIndicator(null);
+    updateApiLiveButtonState(false);
+    renderTableBoard();
+    renderPlanSummary();
+    updateControls();
+    renderLivePill('off');
+
+    const focusTarget = dom.apiTableBoard?.querySelector(`[data-table-id="${CSS.escape(tableId)}"]`);
+    if (focusTarget) focusTarget.focus();
+
+    setStatus(wasLive
+        ? `Switched to ${tableName(tableId)}. Live mode stopped; start it again for this table.`
+        : `${tableName(tableId)} selected. Load its history to calibrate, or go live.`);
+}
+
+async function refreshLatest() {
+    const table = selectedTable();
+    if (!table) return;
+    const button = dom.apiRefreshButton;
+    if (button) { button.disabled = true; button.setAttribute('aria-busy', 'true'); }
+    setStatus('Fetching latest rounds…');
+
+    try {
+        // One history page gives the newest rounds in order; /v1/live tops it up
+        // because history is filled in batches and can trail by a few minutes.
+        const [page, live] = await Promise.all([
+            evo.getHistoryPage({ table, limit: 20 }).catch(() => null),
+            evo.getLive(table)
+        ]);
+        const entry = live.tables.find(t => t.table_id === table);
+        if (entry) { liveByTable[table] = entry; lastTickAt = Date.now(); }
+
+        const rounds = page ? page.items.filter(evo.isRound) : [];
+        const latest = entry?.latest;
+        if (latest && evo.isRound(latest) && !rounds.some(r => r.round_id === latest.round_id)) {
+            rounds.unshift(latest);
+        }
+        const spins = rounds.map(r => r.number);
+
+        if (spins.length >= 2 && !apiContext.isAutoModeEnabled()) {
+            dom.number1.value = spins[1];
+            dom.number2.value = spins[0];
+            await updateMainRecommendationDisplay();
+        }
+
+        renderTableBoard();
+        renderPlanSummary();
+        setStatus(spins.length
+            ? `Latest at ${tableName(table)}: ${spins.slice(0, 8).join(', ')}`
+            : 'No rounds returned for this table yet.');
+    } catch (error) {
+        setStatus(evo.describeError(error), 'error');
+    } finally {
+        if (button) { button.disabled = false; button.removeAttribute('aria-busy'); }
+        updateControls();
+    }
+}
+
+async function loadHistory() {
+    const table = selectedTable();
+    if (!table) return;
+
+    const depthValue = dom.apiHistoryDepth?.value || '1000';
+    const maxRounds = depthValue === 'all' ? Infinity : parseInt(depthValue, 10);
+    const replayCount = parseInt(dom.apiReplayCount?.value || '50', 10);
+
+    const confirmed = confirm(
+        `Replace your current history with the latest ${replayCount} rounds from ${tableName(table)}?`
+    );
+    if (!confirmed) return;
+
+    const button = dom.apiLoadHistoryButton;
+    if (button) { button.disabled = true; button.setAttribute('aria-busy', 'true'); }
+    const wasLive = apiContext.isLivePollingActive();
+    if (wasLive) stopLive('History is loading. Start live mode again when it finishes.');
+
+    try {
+        setStatus('Loading history…');
+        const result = await evo.getHistory(table, {
+            maxRounds,
+            onPage: ({ pages, rounds, pageLimit }) => {
+                setStatus(`Loading history: ${formatCount(rounds)} rounds, ${pages} ${pages === 1 ? 'request' : 'requests'}` +
+                    (pageLimit ? ` (up to ${formatCount(pageLimit)} per request on your plan)` : ''));
+            }
+        });
+
+        if (result.rounds.length === 0) {
+            setStatus('No rounds in this table\'s history window yet.', 'warning');
+            return;
+        }
+
+        // Streak context from everything loaded
+        const stats = evo.computeStreakStats(result.items);
+        const label = `${formatCount(stats.rounds)} rounds over ${formatSpan(stats.oldest, stats.newest)}`;
+        apiContext.setCalibrationWindow({
+            rounds: stats.rounds, gaps: stats.gaps, from: stats.oldest, to: stats.newest, label
+        });
+        apiContext.setLastApiResponse(result);
+        apiContext.updateSectorContext(evo.statsToSectorLosses(stats));
+        apiContext.updateNumberContext(evo.statsToNumberLosses(stats));
+        apiContext.markLatestRound(result.rounds[0]);
+        updateHistoricalDataIndicator(apiContext.getDataSourceStatus());
+
+        addTrainingLogEntry('info', `History: ${label} from ${tableName(table)} (${result.pages} ${result.pages === 1 ? 'request' : 'requests'})`);
+        if (stats.gaps > 0) {
+            addTrainingLogEntry('warning', `${stats.gaps} ${stats.gaps === 1 ? 'gap' : 'gaps'} in the feed; streaks restart after each one`);
+        }
+        if (stats.backfilled > 0) {
+            addTrainingLogEntry('data', `${formatCount(stats.backfilled)} rounds were recovered after the fact (backfilled)`);
+        }
+        if (result.reachedWindowEdge && Number.isFinite(maxRounds)) {
+            addTrainingLogEntry('info', 'Reached the start of your plan\'s history window');
+        }
+
+        // Replay only the newest unbroken stretch into the app's history
+        const { spins, truncatedByGap } = evo.latestContinuousSpins(result.items, replayCount);
+        if (truncatedByGap) {
+            addTrainingLogEntry('warning', `Replayed ${spins.length} rounds: the feed has a gap before that`);
+        }
+        await loadApiHistoryIntoApp(spins, tableName(table));
+        renderPlanSummary();
+        renderPollInfo();
+    } catch (error) {
+        setStatus(evo.describeError(error), 'error');
+        addTrainingLogEntry('error', `History load failed: ${evo.describeError(error)}`);
+    } finally {
+        if (button) { button.disabled = false; button.removeAttribute('aria-busy'); }
+        updateControls();
+    }
+}
+
+/** Feeds one live round into the app the same way a typed result would be. */
+async function processRound(round) {
+    const spin = round.number;
+    apiContext.addSpin(spin, { force: true });
+
+    const num1 = parseInt(dom.number1.value, 10);
+    const num2 = parseInt(dom.number2.value, 10);
+
+    if (!isNaN(num1) && !isNaN(num2)) {
+        dom.winningNumberInput.value = spin;
+        await handleSubmitResult(true);
+        // handleSubmitResult queues the next calculation; let it run before the next round
+        await sleep(150);
+    } else {
+        const recent = apiContext.getRecentSpins(2);
+        if (recent.length >= 2) {
+            dom.number1.value = recent[1];
+            dom.number2.value = recent[0];
+            handleNewCalculation(true);
+            await sleep(150);
+        }
+    }
+}
+
+function startLive() {
+    const table = selectedTable();
+    if (!table || !apiContext.isAutoModeEnabled()) return;
+
+    const started = apiContext.startLivePolling({
+        getIntervalMs: () => evo.recommendedPollMs(apiContext.getMeta()?.plan),
+        onRounds: async (rounds) => {
+            for (const round of rounds) {
+                await processRound(round);
+            }
+            const last = rounds[rounds.length - 1];
+            setStatus(rounds.length === 1
+                ? `New spin at ${tableName(table)}: ${last.number}`
+                : `${rounds.length} new spins at ${tableName(table)}: ${rounds.map(r => r.number).join(', ')}`);
+            renderPlanSummary();
+        },
+        onStatus: (status) => {
+            if (status.table) {
+                liveByTable[table] = status.table;
+                lastTickAt = Date.now();
+            }
+            switch (status.type) {
+                case 'tick':
+                case 'baseline':
+                    renderLivePill('live', `last spin ${formatAge(status.table?.age_seconds)}`);
+                    if (status.type === 'baseline') {
+                        setStatus(`Following ${tableName(table)}. Last number ${status.round.number}; waiting for the next spin.`);
+                    }
+                    break;
+                case 'stale':
+                    renderLivePill('stale', formatAge(status.table?.age_seconds));
+                    break;
+                case 'closed':
+                    renderLivePill('stale', 'table closed');
+                    setStatus(`${tableName(table)} is closed right now. Live mode keeps checking.`, 'warning');
+                    break;
+                case 'retry':
+                    renderLivePill('retry');
+                    setStatus(`${evo.describeError(status.error)} Retrying in ${evo.formatInterval(status.retryInMs)}.`, 'warning');
+                    break;
+                case 'missed':
+                    addTrainingLogEntry('warning', status.reason === 'gap'
+                        ? 'The feed has a gap: some spins are missing from the record'
+                        : 'Some spins between checks could not be recovered');
+                    break;
+                case 'stopped':
+                    updateApiLiveButtonState(false);
+                    renderLivePill('stopped');
+                    setStatus(evo.describeError(status.error), 'error');
+                    addTrainingLogEntry('error', `Live mode stopped: ${evo.describeError(status.error)}`);
+                    if (status.error?.renew) {
+                        addTrainingLogEntry('info', `Renew at ${status.error.renew}`);
+                    }
+                    break;
+            }
+            renderTableBoard();
+            renderPlanSummary();
+            renderPollInfo();
+        }
+    });
+
+    if (started) {
+        updateApiLiveButtonState(true);
+        renderLivePill('live');
+        setStatus(`Connecting to ${tableName(table)}…`);
+        if (!ageTimer) ageTimer = setInterval(refreshPillAge, 5000);
+    }
+}
+
+function stopLive(message = 'Live mode stopped.') {
+    apiContext.stopLivePolling();
+    updateApiLiveButtonState(false);
+    renderLivePill('off');
+    if (ageTimer) { clearInterval(ageTimer); ageTimer = null; }
+    setStatus(message);
+}
+
+// --- Keyboard support for the table radiogroup ---
+
+function handleBoardKeydown(event) {
+    const tiles = Array.from(dom.apiTableBoard.querySelectorAll('.table-tile'));
+    const index = tiles.indexOf(document.activeElement);
+    if (index === -1) return;
+    const cols = getComputedStyle(dom.apiTableBoard).gridTemplateColumns.split(' ').length || 1;
+    const moves = { ArrowRight: 1, ArrowDown: cols, ArrowLeft: -1, ArrowUp: -cols, Home: -index, End: tiles.length - 1 - index };
+    if (!(event.key in moves)) return;
+    event.preventDefault();
+    const next = Math.max(0, Math.min(tiles.length - 1, index + moves[event.key]));
+    tiles.forEach((t, i) => t.tabIndex = i === next ? 0 : -1);
+    tiles[next].focus();
+}
+
+// --- Wiring ---
+
+export function attachApiEventHandlers() {
+    renderTableBoard();
+    renderLivePill('off');
+
+    // Restore the last table without spending a request
+    let saved = null;
+    try { saved = localStorage.getItem(SELECTED_TABLE_KEY); } catch { /* storage unavailable */ }
+    if (saved && tableRegistry.some(t => t.table_id === saved)) {
+        apiContext.setContext('evolution', saved);
+        renderTableBoard();
+        renderLivePill('off');
+        setStatus(`${tableName(saved)} selected. Load tables to see what is spinning now.`);
+    } else {
+        setStatus('Load tables to see the latest number at each Evolution table.');
+    }
+    updateControls();
+
+    dom.apiConnectButton?.addEventListener('click', loadTables);
+
+    dom.apiTableBoard?.addEventListener('click', (e) => {
+        const tile = e.target.closest('.table-tile');
+        if (tile) selectTable(tile.dataset.tableId);
+    });
+    dom.apiTableBoard?.addEventListener('keydown', handleBoardKeydown);
+
+    dom.apiAutoToggle?.addEventListener('change', () => {
+        const enabled = dom.apiAutoToggle.checked;
+        apiContext.setAutoMode(enabled);
+        if (enabled) {
+            setStatus('Auto mode on: results now come from the table. Go live to follow it.');
+        } else {
+            stopLive('Auto mode off: you enter results by hand again.');
+        }
+        document.body.classList.toggle('is-auto-mode', enabled);
+        updateControls();
+    });
+
+    dom.apiLiveButton?.addEventListener('click', () => {
+        if (apiContext.isLivePollingActive()) {
+            stopLive();
+        } else {
+            startLive();
+        }
+    });
+
+    dom.apiRefreshButton?.addEventListener('click', refreshLatest);
+    dom.apiLoadHistoryButton?.addEventListener('click', loadHistory);
+}

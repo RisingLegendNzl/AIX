@@ -22,7 +22,8 @@ export const NUMBER_SEVERITY_THRESHOLDS = {
 
 // Default historical max for individual numbers (conservative estimates)
 // Individual numbers have much higher non-appearance streaks than sectors
-// Typical 5+ year max for a single number is around 200-400 spins
+// Long-run max for a single number is typically 200-400 spins. Also used as a floor
+// when API history is short, so a few hours of data cannot overstate a streak.
 const DEFAULT_NUMBER_HISTORICAL_MAX = 300;
 
 /**
@@ -44,9 +45,40 @@ class NumberContextManager {
         this.dataSource = 'defaults'; // 'defaults' | 'api' | 'calculated'
         this.isInitialized = false;
         this.apiDataTimestamp = null;
+
+        // Describes the API history the max values came from (set by apiContext)
+        this.calibrationWindow = null;
         
         // Initialize default values for all numbers
         this._initializeDefaults();
+    }
+
+    /**
+     * Records which stretch of table history the API max values describe
+     * @param {{rounds: number, label: string}|null} window
+     */
+    setCalibrationWindow(window) {
+        this.calibrationWindow = window;
+    }
+
+    /**
+     * Moves every number streak on by one live spin, without re-reading history.
+     * @param {number} spin
+     */
+    advanceWithSpin(spin) {
+        for (let num = 0; num <= 36; num++) {
+            if (num === spin) {
+                this.currentLossStreaks[num] = 0;
+            } else {
+                const next = (this.currentLossStreaks[num] || 0) + 1;
+                this.currentLossStreaks[num] = next;
+                if (next > (this.historicalMax[num] || 0)) {
+                    this.historicalMax[num] = next;
+                }
+            }
+        }
+        this.lastUpdated = new Date();
+        this.isInitialized = true;
     }
 
     /**
@@ -83,7 +115,7 @@ class NumberContextManager {
                     if (num >= 0 && num <= 36) {
                         this.currentLossStreaks[num] = entry.losses || entry.current || 0;
                         if (entry.max && entry.max > 0) {
-                            this.historicalMax[num] = entry.max;
+                            this.historicalMax[num] = Math.max(entry.max, DEFAULT_NUMBER_HISTORICAL_MAX);
                             this.apiProvidedMaxNumbers.add(num);
                             hasAnyApiMax = true;
                         }
@@ -102,7 +134,7 @@ class NumberContextManager {
                             // Full format with losses and max
                             this.currentLossStreaks[num] = data.losses || data.current || 0;
                             if (data.max && data.max > 0) {
-                                this.historicalMax[num] = data.max;
+                                this.historicalMax[num] = Math.max(data.max, DEFAULT_NUMBER_HISTORICAL_MAX);
                                 this.apiProvidedMaxNumbers.add(num);
                                 hasAnyApiMax = true;
                             }
@@ -445,8 +477,10 @@ class NumberContextManager {
         if (this.dataSource === 'api' && apiCount === totalCount) {
             return {
                 status: 'full_api',
-                label: 'Full API Data (5+ Years)',
-                description: 'Historical max data for all 37 numbers from 5+ year API',
+                label: 'Calibrated from table history',
+                description: this.calibrationWindow?.label
+                    ? `Longest absences for all 37 numbers across ${this.calibrationWindow.label}`
+                    : 'Longest absences for all 37 numbers from loaded table history',
                 isApiCalibrated: true,
                 confidence: 'high',
                 timestamp: this.apiDataTimestamp
@@ -529,7 +563,7 @@ class NumberContextManager {
         return {
             headline: groupContext.contextDescription,
             description: dataStatus.isApiCalibrated
-                ? 'Calibrated with 5+ years of historical number data'
+                ? `Calibrated with ${this.calibrationWindow?.label || 'loaded table history'}`
                 : 'Using session data with default historical bounds',
             details,
             disclaimer: 'Historical patterns provide context only, not prediction. Each spin is independent.',
@@ -576,6 +610,7 @@ class NumberContextManager {
         this.dataSource = 'defaults';
         this.isInitialized = false;
         this.apiDataTimestamp = null;
+        this.calibrationWindow = null;
     }
 }
 
