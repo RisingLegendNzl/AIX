@@ -619,6 +619,10 @@ strong { font-weight: 600; }
 .group-name-sumMinus { color: #C0A8FF; }
 .group-name-sumResult { color: #4FD69C; }
 .group-name-sumPlus { color: #FF8DB0; }
+.group-name-offsetMinus2 { color: #7DD3FC; }
+.group-name-offsetMinus1 { color: #A5F3FC; }
+.group-name-offsetPlus1 { color: #FDE68A; }
+.group-name-offsetPlus2 { color: #FDBA74; }
 
 /* ---------- Live tables ---------- */
 .table-board {
@@ -813,6 +817,8 @@ strong { font-weight: 600; }
 
 .desk-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap); align-items: start; }
 .desk-columns-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+#panel-strategies .desk-columns { grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); }
+.reco-points .pocket-sm { vertical-align: middle; }
 
 .parameters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap); align-items: start; }
 

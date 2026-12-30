@@ -13,7 +13,8 @@
 //   /api/roulette?endpoint=ping
 
 const RAPIDAPI_HOST = 'evolution-roulette-results-api-all-live-tables.p.rapidapi.com';
-const UPSTREAM_TIMEOUT_MS = 9000;
+// History pages for some tables can take 10+ seconds upstream; vercel.json allows 30 s
+const UPSTREAM_TIMEOUT_MS = 25000;
 
 // Upstream paths and the query parameters each one accepts
 const ENDPOINTS = {

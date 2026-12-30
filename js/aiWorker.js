@@ -280,16 +280,16 @@ function prepareDataForLSTM(historyData, historicalStreakData) {
 
         const sequenceFeatures = sequenceItems.map((item, idx) => {
             const historySliceForContext = validHistory.slice(0, i - SEQUENCE_LENGTH + idx + 1);
-            return getImprovedFeatures(item, historySliceForContext, config.allPredictionTypes, rouletteWheel);
+            return getImprovedFeatures(item, historySliceForContext, config.aiPredictionTypes, rouletteWheel);
         });
 
         rawFeatures.push(sequenceFeatures);
 
         // Labels
-        rawGroupLabels.push(config.allPredictionTypes.map(type => targetItem.typeSuccessStatus?.[type.id] ? 1 : 0));
+        rawGroupLabels.push(config.aiPredictionTypes.map(type => targetItem.typeSuccessStatus?.[type.id] ? 1 : 0));
         rawFailureLabels.push(failureModes.map(mode => (targetItem.failureMode === mode ? 1 : 0)));
 
-        const streakLengthLabel = config.allPredictionTypes.map(type => {
+        const streakLengthLabel = config.aiPredictionTypes.map(type => {
             const streaks = historicalStreakData?.[type.id] || [];
             return streaks.length > 0 ? streaks.reduce((a, b) => a + b, 0) / streaks.length : 0;
         });
@@ -407,9 +407,9 @@ async function trainEnsemble(historyData, historicalStreakData) {
     self.postMessage({ type: 'saveScaler', payload: JSON.stringify(scaler) });
     ensemble.forEach(member => member.scaler = scaler);
 
-    const groupLabelCount = config.allPredictionTypes.length;
+    const groupLabelCount = config.aiPredictionTypes.length;
     const failureLabelCount = failureModes.length;
-    const streakLabelCount = config.allPredictionTypes.length;
+    const streakLabelCount = config.aiPredictionTypes.length;
 
     for (const member of ensemble) {
         try {
@@ -635,7 +635,7 @@ function generateAiExplanation(lastSequence, validHistory, averagedGroupProbs) {
         };
     }
 
-    const sortedGroups = config.allPredictionTypes
+    const sortedGroups = config.aiPredictionTypes
         .map(type => ({
             groupId: type.id,
             groupName: type.displayLabel,
@@ -699,7 +699,7 @@ async function predictWithEnsemble(historyData) {
 
     try {
         const getFeaturesForPrediction = (item, historySliceForContext) => {
-            return getImprovedFeatures(item, historySliceForContext, config.allPredictionTypes, rouletteWheel);
+            return getImprovedFeatures(item, historySliceForContext, config.aiPredictionTypes, rouletteWheel);
         };
 
         const inputSequence = lastSequence.map((item, idx) => {
@@ -712,9 +712,9 @@ async function predictWithEnsemble(historyData) {
         
         // IMPROVED: Weighted ensemble predictions
         const modelPredictions = {};
-        const averagedGroupProbs = new Float32Array(config.allPredictionTypes.length).fill(0);
+        const averagedGroupProbs = new Float32Array(config.aiPredictionTypes.length).fill(0);
         const averagedFailureProbs = new Float32Array(failureModes.length).fill(0);
-        const averagedStreakPreds = new Float32Array(config.allPredictionTypes.length).fill(0);
+        const averagedStreakPreds = new Float32Array(config.aiPredictionTypes.length).fill(0);
         
         let totalWeight = 0;
 
@@ -727,7 +727,7 @@ async function predictWithEnsemble(historyData) {
             // Store individual model predictions for tracking
             const topGroupIdx = groupProbs.indexOf(Math.max(...groupProbs));
             modelPredictions[member.name] = {
-                topGroup: config.allPredictionTypes[topGroupIdx]?.id,
+                topGroup: config.aiPredictionTypes[topGroupIdx]?.id,
                 groupProbs: Array.from(groupProbs),
                 weight: member.weight
             };
@@ -756,14 +756,14 @@ async function predictWithEnsemble(historyData) {
 
         // Convert to object format
         const groupProbsObject = {};
-        config.allPredictionTypes.forEach((type, i) => {
+        config.aiPredictionTypes.forEach((type, i) => {
             groupProbsObject[type.id] = averagedGroupProbs[i];
         });
 
         const finalResult = { groups: {}, failures: {}, streakPredictions: {}, modelWeights: {} };
-        config.allPredictionTypes.forEach((type, i) => finalResult.groups[type.id] = averagedGroupProbs[i]);
+        config.aiPredictionTypes.forEach((type, i) => finalResult.groups[type.id] = averagedGroupProbs[i]);
         failureModes.forEach((mode, i) => finalResult.failures[mode] = averagedFailureProbs[i]);
-        config.allPredictionTypes.forEach((type, i) => finalResult.streakPredictions[type.id] = averagedStreakPreds[i]);
+        config.aiPredictionTypes.forEach((type, i) => finalResult.streakPredictions[type.id] = averagedStreakPreds[i]);
         
         // Include model weights in result
         activeModels.forEach(m => finalResult.modelWeights[m.name] = m.weight);

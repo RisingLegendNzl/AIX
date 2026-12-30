@@ -1,7 +1,7 @@
 // js/ui.events.js
 
 // --- IMPORTS ---
-import { getHitZone, calculateTrendStats, getBoardStateStats, calculatePocketDistance, runNeighbourAnalysis as runSharedNeighbourAnalysis, getRecommendation, evaluateCalculationStatus } from './shared-logic.js';
+import { getHitZone, calculateTrendStats, getBoardStateStats, calculatePocketDistance, runNeighbourAnalysis as runSharedNeighbourAnalysis, getRecommendation, evaluateCalculationStatus, simulateHistory } from './shared-logic.js';
 import * as config from './config.js';
 import * as state from './state.js';
 import { aiWorker, optimizationWorker } from './workers.js';
@@ -183,7 +183,10 @@ export async function handleSubmitResult(isAutoCall = false) {
     // Store recommendation details on the item
     if (recommendationBeforeResult.bestCandidate) {
         lastPendingForSubmission.recommendedGroupId = recommendationBeforeResult.bestCandidate.type.id;
-        lastPendingForSubmission.recommendationDetails = recommendationBeforeResult.bestCandidate.details;
+        lastPendingForSubmission.recommendationDetails = {
+            ...recommendationBeforeResult.bestCandidate.details,
+            signal: recommendationBeforeResult.signal
+        };
     }
 
     evaluateCalculationStatus(lastPendingForSubmission, winningNumber, state.useDynamicTerminalNeighbourCount, state.activePredictionTypes, config.terminalMapping, config.rouletteWheel);
@@ -290,94 +293,18 @@ if (aiWorker && lastPendingForSubmission.hitTypes) {
 }
 
 function runSimulationOnHistory(spinsToProcess) {
-    const localHistory = [];
-    let localConfirmedWinsLog = [];
-    let localAdaptiveFactorInfluences = {
-        'Hit Rate': 1.0, 'Streak': 1.0, 'Proximity to Last Spin': 1.0,
-        'Hot Zone Weighting': 1.0, 'High AI Confidence': 1.0, 'Statistical Trends': 1.0
-    };
-    
-    if (spinsToProcess.length < 3) return [];
-    
-    for (let i = 2; i < spinsToProcess.length; i++) {
-        const num1 = spinsToProcess[i - 2];
-        const num2 = spinsToProcess[i - 1];
-        const winningNumber = spinsToProcess[i];
-        
-        for (const factorName in localAdaptiveFactorInfluences) {
-            localAdaptiveFactorInfluences[factorName] = Math.max(
-                config.ADAPTIVE_LEARNING_RATES.MIN_INFLUENCE,
-                localAdaptiveFactorInfluences[factorName] * config.ADAPTIVE_LEARNING_RATES.FORGET_FACTOR
-            );
-        }
-        
-        const trendStats = calculateTrendStats(localHistory, config.STRATEGY_CONFIG, state.activePredictionTypes, config.allPredictionTypes, config.terminalMapping, config.rouletteWheel);
-        const boardStats = getBoardStateStats(localHistory, config.STRATEGY_CONFIG, state.activePredictionTypes, config.allPredictionTypes, config.terminalMapping, config.rouletteWheel);
-        const neighbourScores = runSharedNeighbourAnalysis(localHistory, config.STRATEGY_CONFIG, state.useDynamicTerminalNeighbourCount, config.allPredictionTypes, config.terminalMapping, config.rouletteWheel);
-        
-        // Get context provider if available - works even without AI training
-        const contextProvider = apiContext.hasAnyContextData() ? apiContext : null;
-        
-        const recommendation = getRecommendation({
-            trendStats, boardStats, neighbourScores, inputNum1: num1, inputNum2: num2,
-            isForWeightUpdate: false, aiPredictionData: null, currentAdaptiveInfluences: localAdaptiveFactorInfluences,
-            lastWinningNumber: localConfirmedWinsLog.length > 0 ? localConfirmedWinsLog[localConfirmedWinsLog.length - 1] : null,
-            useProximityBoostBool: state.useProximityBoost, useWeightedZoneBool: state.useWeightedZone,
-            useNeighbourFocusBool: state.useNeighbourFocus, isAiReadyBool: false,
-            useTrendConfirmationBool: state.useTrendConfirmation,
-            useAdaptivePlayBool: state.useAdaptivePlay,
-            useLessStrictBool: state.useLessStrict,
-            useTableChangeWarningsBool: state.useTableChangeWarnings,
-            rollingPerformance: null, factorShiftStatus: null,
-            useLowestPocketDistanceBool: state.useLowestPocketDistance,
-            isCurrentRepeat: false, isCurrentNeighborHit: false,
-            sectorContextProvider: contextProvider,
-            current_STRATEGY_CONFIG: config.STRATEGY_CONFIG,
-            current_ADAPTIVE_LEARNING_RATES: config.ADAPTIVE_LEARNING_RATES,
-            activePredictionTypes: state.activePredictionTypes,
-            currentHistoryForTrend: localHistory,
-            useDynamicTerminalNeighbourCount: state.useDynamicTerminalNeighbourCount,
-            allPredictionTypes: config.allPredictionTypes, terminalMapping: config.terminalMapping, rouletteWheel: config.rouletteWheel
-        });
-        
-        const newHistoryItem = {
-            id: Date.now() + i,
-            num1: num1, num2: num2, difference: Math.abs(num2 - num1),
-            status: 'pending', hitTypes: [], typeSuccessStatus: {}, winningNumber: null, pocketDistance: null,
-            recommendedGroupId: recommendation.bestCandidate ? recommendation.bestCandidate.type.id : null,
-            recommendationDetails: recommendation.bestCandidate ? recommendation.bestCandidate.details : null
-        };
-        
-        evaluateCalculationStatus(newHistoryItem, winningNumber, state.useDynamicTerminalNeighbourCount, state.activePredictionTypes, config.terminalMapping, config.rouletteWheel);
-        
-        if (newHistoryItem.recommendedGroupId && newHistoryItem.recommendationDetails?.primaryDrivingFactor) {
-            const primaryFactor = newHistoryItem.recommendationDetails.primaryDrivingFactor;
-            const influenceChangeMagnitude = Math.max(0, newHistoryItem.recommendationDetails.finalScore - config.ADAPTIVE_LEARNING_RATES.CONFIDENCE_WEIGHTING_MIN_THRESHOLD) * config.ADAPTIVE_LEARNING_RATES.CONFIDENCE_WEIGHTING_MULTIPLIER;
-            
-            if (localAdaptiveFactorInfluences[primaryFactor] === undefined) {
-                localAdaptiveFactorInfluences[primaryFactor] = 1.0;
-            }
-            
-            if (newHistoryItem.recommendationDetails.finalScore > 0 && newHistoryItem.recommendationDetails.signal !== 'Avoid Play') {
-                if (newHistoryItem.hitTypes.includes(newHistoryItem.recommendedGroupId)) {
-                    localAdaptiveFactorInfluences[primaryFactor] = Math.min(
-                        config.ADAPTIVE_LEARNING_RATES.MAX_INFLUENCE,
-                        localAdaptiveFactorInfluences[primaryFactor] + (config.ADAPTIVE_LEARNING_RATES.SUCCESS + influenceChangeMagnitude)
-                    );
-                } else {
-                    localAdaptiveFactorInfluences[primaryFactor] = Math.max(
-                        config.ADAPTIVE_LEARNING_RATES.MIN_INFLUENCE,
-                        localAdaptiveFactorInfluences[primaryFactor] - (config.ADAPTIVE_LEARNING_RATES.FAILURE + influenceChangeMagnitude)
-                    );
-                }
-            }
-        }
-        
-        localHistory.push(newHistoryItem);
-        localConfirmedWinsLog.push(winningNumber);
-    }
-    
-    return localHistory;
+    // Streak context is shown alongside recommendations but doesn't change scores
+    const contextProvider = apiContext.hasAnyContextData() ? apiContext : null;
+    return simulateHistory(spinsToProcess, {
+        toggles: state.getToggles(),
+        strategyConfig: config.STRATEGY_CONFIG,
+        adaptiveRates: config.ADAPTIVE_LEARNING_RATES,
+        activePredictionTypes: state.activePredictionTypes,
+        allPredictionTypes: config.allPredictionTypes,
+        terminalMapping: config.terminalMapping,
+        rouletteWheel: config.rouletteWheel,
+        contextProvider
+    });
 }
 
 export async function loadApiHistoryIntoApp(spins, tableName) {
@@ -581,21 +508,7 @@ export function attachOptimizationButtonListeners() {
             dom.startOptimizationButton.disabled = true;
             dom.stopOptimizationButton.disabled = false;
 
-            const togglesForWorker = {
-                useDynamicTerminalNeighbourCount: state.useDynamicTerminalNeighbourCount,
-                useProximityBoost: state.useProximityBoost,
-                useWeightedZone: state.useWeightedZone,
-                useNeighbourFocus: state.useNeighbourFocus,
-                useTrendConfirmation: state.useTrendConfirmation,
-                usePocketDistance: state.usePocketDistance,
-                useLowestPocketDistance: state.useLowestPocketDistance,
-                useAdvancedCalculations: state.useAdvancedCalculations,
-                useDynamicStrategy: state.useDynamicStrategy,
-                useAdaptivePlay: state.useAdaptivePlay,
-                useTableChangeWarnings: state.useTableChangeWarnings,
-                useDueForHit: state.useDueForHit,
-                useLessStrict: state.useLessStrict
-            };
+            const togglesForWorker = state.getToggles();
 
             optimizationWorker.postMessage({
                 type: 'start',
@@ -724,33 +637,22 @@ export function attachToggleListeners() {
         dynamicStrategyToggle: 'useDynamicStrategy', adaptivePlayToggle: 'useAdaptivePlay',
         tableChangeWarningsToggle: 'useTableChangeWarnings', dueForHitToggle: 'useDueForHit',
         neighbourFocusToggle: 'useNeighbourFocus', lessStrictModeToggle: 'useLessStrict',
-        dynamicTerminalNeighbourCountToggle: 'useDynamicTerminalNeighbourCount'
+        dynamicTerminalNeighbourCountToggle: 'useDynamicTerminalNeighbourCount',
+        offsetGroupsToggle: 'useOffsetGroups', offsetOneSpinBackToggle: 'useOffsetOneSpinBack',
+        noWrapToggle: 'useNoWrap'
     };
 
     for (const [toggleId, stateKey] of Object.entries(toggles)) {
-        dom[toggleId].addEventListener('change', () => {
+        dom[toggleId]?.addEventListener('change', () => {
             console.log(`Toggle '${toggleId}' changed.`);
-            const newToggleStates = { 
-                useTrendConfirmation: state.useTrendConfirmation,
-                useWeightedZone: state.useWeightedZone,
-                useProximityBoost: state.useProximityBoost,
-                usePocketDistance: state.usePocketDistance,
-                useLowestPocketDistance: state.useLowestPocketDistance,
-                useAdvancedCalculations: state.useAdvancedCalculations,
-                useDynamicStrategy: state.useDynamicStrategy,
-                useAdaptivePlay: state.useAdaptivePlay,
-                useTableChangeWarnings: state.useTableChangeWarnings,
-                useDueForHit: state.useDueForHit,
-                useNeighbourFocus: state.useNeighbourFocus,
-                useLessStrict: state.useLessStrict,
-                useDynamicTerminalNeighbourCount: state.useDynamicTerminalNeighbourCount
-            };
+            const newToggleStates = state.getToggles();
             newToggleStates[stateKey] = dom[toggleId].checked;
             state.setToggles(newToggleStates);
             state.saveState();
 
-            if (stateKey === 'useAdvancedCalculations') {
+            if (stateKey === 'useAdvancedCalculations' || stateKey === 'useOffsetGroups') {
                 analysis.updateActivePredictionTypes();
+                updateAllTogglesUI();
             }
 
             if (stateKey === 'usePocketDistance') {
@@ -807,6 +709,7 @@ export function attachGuideAndInfoListeners() {
     document.getElementById('baseStrategyGuideHeader')?.addEventListener('click', () => toggleGuide('baseStrategyGuideContent'));
     document.getElementById('advancedStrategyGuideHeader')?.addEventListener('click', () => toggleGuide('advancedStrategyGuideContent'));
     document.getElementById('advancedSettingsHeader')?.addEventListener('click', () => toggleGuide('advancedSettingsContent'));
+    document.getElementById('offsetGuideHeader')?.addEventListener('click', () => toggleGuide('offsetGuideContent'));
 
     if(dom.historyInfoToggle) {
         dom.historyInfoToggle.addEventListener('click', (e) => {

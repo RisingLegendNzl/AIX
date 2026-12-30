@@ -1,7 +1,7 @@
 // js/ui.cards.js
 
 // --- IMPORTS ---
-import { getHitZone, calculateTrendStats, getBoardStateStats, calculatePocketDistance, runNeighbourAnalysis as runSharedNeighbourAnalysis, getRecommendation } from './shared-logic.js';
+import { getHitZone, calculateTrendStats, getBoardStateStats, calculatePocketDistance, runNeighbourAnalysis as runSharedNeighbourAnalysis, getRecommendation, toggleArgs, isPlayedSignal, calculateRollingPerformance as calculateSharedRollingPerformance } from './shared-logic.js';
 import * as config from './config.js';
 import * as state from './state.js';
 import * as analysis from './analysis.js';
@@ -93,6 +93,12 @@ export function updateAllTogglesUI() {
     if (dom.neighbourFocusToggle) dom.neighbourFocusToggle.checked = state.useNeighbourFocus;
     if (dom.lessStrictModeToggle) dom.lessStrictModeToggle.checked = state.useLessStrict;
     if (dom.dynamicTerminalNeighbourCountToggle) dom.dynamicTerminalNeighbourCountToggle.checked = state.useDynamicTerminalNeighbourCount;
+    if (dom.offsetGroupsToggle) dom.offsetGroupsToggle.checked = state.useOffsetGroups;
+    if (dom.offsetOneSpinBackToggle) {
+        dom.offsetOneSpinBackToggle.checked = state.useOffsetOneSpinBack;
+        dom.offsetOneSpinBackToggle.disabled = !state.useOffsetGroups;
+    }
+    if (dom.noWrapToggle) dom.noWrapToggle.checked = state.useNoWrap;
 }
 
 export function updateWinLossCounter() {
@@ -104,7 +110,11 @@ export function updateWinLossCounter() {
         // 1. A recommendation was made (recommendedGroupId exists)
         // 2. The result is known (winningNumber is set)
         // 3. The recommendation had a positive signal (finalScore > 0)
-        if (item.recommendedGroupId && item.winningNumber !== null && item.recommendationDetails && item.recommendationDetails.finalScore > 0) {
+        const details = item.recommendationDetails;
+        // Count only spins the app said to play. Older entries saved before the signal
+        // was recorded fall back to "had a positive score".
+        const played = details && (details.signal !== undefined ? isPlayedSignal(details.signal) : details.finalScore > 0);
+        if (item.recommendedGroupId && item.winningNumber !== null && played) {
             // Win = recommended group actually hit
             // Loss = recommended group did not hit
             if (item.hitTypes && item.hitTypes.includes(item.recommendedGroupId)) {
@@ -499,7 +509,7 @@ function generateSectorContextHtml(sectorContext) {
 
     return `
         <div class="context-note">
-            <div class="context-note-head"><span>Streak context</span><span class="fine-print">${dataSourceLabel}</span></div>
+            <div class="context-note-head"><span>Streak context, for information</span><span class="fine-print">${dataSourceLabel}</span></div>
             <p class="${severityClass}">${sectorContext.contextDescription || 'No sector context available.'}</p>
             ${sectorContext.dominantSector ? `
                 <p>Main sector: ${sectorContext.dominantSector.name}, at ${(sectorContext.dominantSector.ratio * 100).toFixed(0)}% of its longest absence.</p>
@@ -515,7 +525,7 @@ export async function getRecommendationDataForDisplay(num1Val, num2Val) {
     const trendStats = calculateTrendStats(state.history, config.STRATEGY_CONFIG, state.activePredictionTypes, config.allPredictionTypes, config.terminalMapping, config.rouletteWheel);
     const boardStats = getBoardStateStats(state.history, config.STRATEGY_CONFIG, state.activePredictionTypes, config.allPredictionTypes, config.terminalMapping, config.rouletteWheel);
     const neighbourScores = runSharedNeighbourAnalysis(state.history, config.STRATEGY_CONFIG, state.useDynamicTerminalNeighbourCount, config.allPredictionTypes, config.terminalMapping, config.rouletteWheel);
-    const rollingPerformance = analysis.calculateRollingPerformance(state.history, config.STRATEGY_CONFIG);
+    const rollingPerformance = calculateSharedRollingPerformance(state.history, config.STRATEGY_CONFIG.WARNING_ROLLING_WINDOW_SIZE, config.STRATEGY_CONFIG.WARNING_MIN_PLAYS_FOR_EVAL);
     const factorShiftStatus = analysis.analyzeFactorShift(state.history, config.STRATEGY_CONFIG);
     const lastWinning = state.confirmedWinsLog.length > 0 ? state.confirmedWinsLog[state.confirmedWinsLog.length - 1] : null;
 
@@ -544,6 +554,7 @@ export async function getRecommendationDataForDisplay(num1Val, num2Val) {
         isCurrentRepeat: analysis.isRepeatNumber(lastWinning, state.history),
         isCurrentNeighborHit: analysis.isNeighborHit(lastWinning, state.history),
         sectorContextProvider: sectorContextProvider,
+        ...toggleArgs(state),
         current_STRATEGY_CONFIG: config.STRATEGY_CONFIG, current_ADAPTIVE_LEARNING_RATES: config.ADAPTIVE_LEARNING_RATES,
         activePredictionTypes: state.activePredictionTypes,
         currentHistoryForTrend: state.history, useDynamicTerminalNeighbourCount: state.useDynamicTerminalNeighbourCount,
@@ -583,6 +594,7 @@ export async function updateMainRecommendationDisplay() {
     const signalText = recommendation.signal || 'Wait';
 
     let recommendationHtml = '';
+    const bestDetails = recommendation.bestCandidate?.details;
 
     if (recommendation.detailedExplanation) {
         const exp = recommendation.detailedExplanation;
@@ -598,7 +610,9 @@ export async function updateMainRecommendationDisplay() {
                 </p>
                 <div class="reco-body">
                     <ul class="reco-points">
+                        ${bestDetails?.overrideReason ? `<li><strong>${bestDetails.overrideReason}</strong></li>` : ''}
                         ${exp.bullets.map(bullet => `<li>${bullet}</li>`).join('')}
+                        ${bestDetails?.focusNumbers?.length ? `<li>Focus numbers: ${bestDetails.focusNumbers.map(n => `<span class="pocket pocket-sm pocket-${getRouletteNumberColor(n)}">${n}</span>`).join(' ')}</li>` : ''}
                     </ul>
                     <dl class="reco-facts">
                         <div><dt>Primary factor</dt><dd>${exp.primaryFactor}</dd></div>

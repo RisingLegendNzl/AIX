@@ -470,8 +470,10 @@ function calculateFitness(individual) {
             }
 
             const simFactorShiftStatus = shared.analyzeFactorShift(simulatedHistory, SIM_STRATEGY_CONFIG);
-            const trendStats = shared.calculateTrendStats(simulatedHistory, SIM_STRATEGY_CONFIG, config.allPredictionTypes, config.allPredictionTypes, sharedData.terminalMapping, sharedData.rouletteWheel);
-            const boardStats = shared.getBoardStateStats(simulatedHistory, SIM_STRATEGY_CONFIG, config.allPredictionTypes, config.allPredictionTypes, sharedData.terminalMapping, sharedData.rouletteWheel);
+            const simActiveTypes = config.getActivePredictionTypes(sharedData.toggles);
+            const simRollingShared = shared.calculateRollingPerformance(simulatedHistory, SIM_STRATEGY_CONFIG.WARNING_ROLLING_WINDOW_SIZE, SIM_STRATEGY_CONFIG.WARNING_MIN_PLAYS_FOR_EVAL);
+            const trendStats = shared.calculateTrendStats(simulatedHistory, SIM_STRATEGY_CONFIG, simActiveTypes, config.allPredictionTypes, sharedData.terminalMapping, sharedData.rouletteWheel);
+            const boardStats = shared.getBoardStateStats(simulatedHistory, SIM_STRATEGY_CONFIG, simActiveTypes, config.allPredictionTypes, sharedData.terminalMapping, sharedData.rouletteWheel);
             const neighbourScores = shared.runNeighbourAnalysis(simulatedHistory, SIM_STRATEGY_CONFIG, sharedData.toggles.useDynamicTerminalNeighbourCount, config.allPredictionTypes, sharedData.terminalMapping, sharedData.rouletteWheel);
             
             const recommendation = shared.getRecommendation({
@@ -486,14 +488,15 @@ function calculateFitness(individual) {
                 useAdaptivePlayBool: sharedData.toggles.useAdaptivePlay, 
                 useLessStrictBool: sharedData.toggles.useLessStrict,
                 useTableChangeWarningsBool: sharedData.toggles.useTableChangeWarnings,
-                rollingPerformance: simRollingPerformance,
+                rollingPerformance: simRollingShared,
                 factorShiftStatus: simFactorShiftStatus,
                 useLowestPocketDistanceBool: sharedData.toggles.useLowestPocketDistance,
+                ...shared.toggleArgs(sharedData.toggles),
                 current_STRATEGY_CONFIG: SIM_STRATEGY_CONFIG,
                 current_ADAPTIVE_LEARNING_RATES: SIM_ADAPTIVE_LEARNING_RATES, 
                 currentHistoryForTrend: simulatedHistory,
                 useDynamicTerminalNeighbourCount: sharedData.toggles.useDynamicTerminalNeighbourCount,
-                activePredictionTypes: config.allPredictionTypes, 
+                activePredictionTypes: simActiveTypes, 
                 allPredictionTypes: config.allPredictionTypes,
                 terminalMapping: sharedData.terminalMapping, 
                 rouletteWheel: sharedData.rouletteWheel,
@@ -513,13 +516,14 @@ function calculateFitness(individual) {
                 pocketDistance: null,
                 recommendedGroupPocketDistance: null,
                 recommendedGroupId: recommendation.bestCandidate?.type.id || null,
-                recommendationDetails: recommendation.details || null
+                recommendationDetails: recommendation.details ? { ...recommendation.details, signal: recommendation.signal } : null
             }; 
             
-            shared.evaluateCalculationStatus(simItem, rawItem.winningNumber, sharedData.toggles.useDynamicTerminalNeighbourCount, config.allPredictionTypes, sharedData.terminalMapping, config.rouletteWheel);
+            shared.evaluateCalculationStatus(simItem, rawItem.winningNumber, sharedData.toggles.useDynamicTerminalNeighbourCount, simActiveTypes, sharedData.terminalMapping, config.rouletteWheel);
             
             // Track metrics for composite fitness
-            if (simItem.recommendedGroupId && simItem.recommendationDetails && simItem.recommendationDetails.finalScore > 0 && simItem.recommendationDetails.signal !== 'Avoid Play') {
+            // Only spins the app would have said to play count, matching the won/lost tally
+            if (simItem.recommendedGroupId && simItem.recommendationDetails && shared.isPlayedSignal(simItem.recommendationDetails.signal)) {
                 const isHit = simItem.hitTypes.includes(simItem.recommendedGroupId);
                 
                 recommendationScores.push(simItem.recommendationDetails.finalScore);

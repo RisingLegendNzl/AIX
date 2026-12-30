@@ -157,6 +157,7 @@
                             </select>
                         </div>
                     </div>
+                    <p id="apiHistoryCost" class="fine-print"></p>
                     <button id="apiLoadHistoryButton" class="btn btn-secondary btn-block" type="button" disabled>Load history</button>
                 </div>
 
@@ -199,7 +200,7 @@
                             <dt>Show pocket distance</dt>
                             <dd>Shows how many pockets separated the winning number from the closest successful hit zone.</dd>
                             <dt>Prioritise lowest pocket distance</dt>
-                            <dd>Prefers groups whose hit zone is 0 or 1 pockets from the last winning number, overriding other weightings.</dd>
+                            <dd>Adds points to groups whose hit zone is 0 or 1 pockets from the last winning number and cuts the score of groups 5 or more pockets away. Works on its own; it no longer needs Proximity boost.</dd>
                             <dt>Advanced calculations</dt>
                             <dd>Adds the sum-based groups (Sum, Sum −1, Sum +1) alongside the difference groups. All active groups compete for the recommendation.</dd>
                         </dl>
@@ -222,17 +223,17 @@
                     <div id="advancedStrategyGuideContent" class="strategy-guide-content">
                         <dl class="guide">
                             <dt>Dynamic best strategy</dt>
-                            <dd>Finds the single method performing best in recent history and advises playing it.</dd>
+                            <dd>Recommends the group with the best hit rate over the last 10 spins (needs at least 5).</dd>
                             <dt>Adaptive play signals</dt>
                             <dd>Gives graded advice (Strong play, Wait, Avoid) based on signal quality and risk.</dd>
                             <dt>Table change warnings</dt>
                             <dd>Warns when a previously strong pattern seems to be breaking.</dd>
                             <dt>Due for a hit (contrarian)</dt>
-                            <dd>Recommends a group performing well below its historical average.</dd>
+                            <dd>Recommends the group whose last-10-spin hit rate is furthest below its own average, by at least 15 points. If Dynamic best strategy is also on, this wins when a group qualifies.</dd>
                             <dt>Neighbour focus</dt>
-                            <dd>Highlights the hottest neighbour-analysis numbers inside the recommended group's hit zone.</dd>
+                            <dd>Shows up to three of the hottest neighbour-analysis numbers inside the recommended group's hit zone. Display only: it doesn't change which group is picked.</dd>
                             <dt>Less strict mode</dt>
-                            <dd>Allows a high-confidence call on a very high hit rate or a streak of 3+, without trend confirmation.</dd>
+                            <dd>Lowers the score needed to play, and allows a play when the top group has a high hit rate and a streak of 3 or more. Trend confirmation still applies if it's on.</dd>
                             <dt>Dynamic terminal neighbour count</dt>
                             <dd>Shrinks the terminal neighbour count to 0 when the winning number is the base number or a direct terminal.</dd>
                         </dl>
@@ -245,6 +246,28 @@
                         <label class="toggle-label"><span class="toggle-title">Neighbour focus</span><input type="checkbox" id="neighbourFocusToggle" class="toggle-checkbox"><span class="toggle-switch" aria-hidden="true"><span class="toggle-knob"></span></span></label>
                         <label class="toggle-label"><span class="toggle-title">Less strict mode</span><input type="checkbox" id="lessStrictModeToggle" class="toggle-checkbox"><span class="toggle-switch" aria-hidden="true"><span class="toggle-knob"></span></span></label>
                         <label class="toggle-label"><span class="toggle-title">Dynamic terminal neighbour count</span><input type="checkbox" id="dynamicTerminalNeighbourCountToggle" class="toggle-checkbox"><span class="toggle-switch" aria-hidden="true"><span class="toggle-knob"></span></span></label>
+                    </div>
+                </section>
+
+                <section class="region" aria-labelledby="offsetStrategiesTitle">
+                    <div class="region-head">
+                        <h2 id="offsetStrategiesTitle">Offset strategy</h2>
+                        <button id="offsetGuideHeader" class="link-btn" type="button" aria-controls="offsetGuideContent" aria-expanded="false">What do these do?</button>
+                    </div>
+                    <div id="offsetGuideContent" class="strategy-guide-content">
+                        <dl class="guide">
+                            <dt>Offset groups</dt>
+                            <dd>Adds four groups built from the last number alone: last −2, −1, +1 and +2, each with its terminals and neighbours. They compete with the other groups.</dd>
+                            <dt>Keep the offset that won last spin</dt>
+                            <dd>Looks one spin back: whichever offset would have covered the last number is the one recommended now. If none would have, the normal scoring picks.</dd>
+                            <dt>No bet outside 0–36</dt>
+                            <dd>A group whose target falls below 0 or above 36 can't be recommended, instead of wrapping round the wheel. Applies to every group.</dd>
+                        </dl>
+                    </div>
+                    <div class="toggle-list">
+                        <label class="toggle-label"><span class="toggle-title">Offset groups</span><input type="checkbox" id="offsetGroupsToggle" class="toggle-checkbox"><span class="toggle-switch" aria-hidden="true"><span class="toggle-knob"></span></span></label>
+                        <label class="toggle-label"><span class="toggle-title">Keep the offset that won last spin</span><input type="checkbox" id="offsetOneSpinBackToggle" class="toggle-checkbox"><span class="toggle-switch" aria-hidden="true"><span class="toggle-knob"></span></span></label>
+                        <label class="toggle-label"><span class="toggle-title">No bet outside 0–36</span><input type="checkbox" id="noWrapToggle" class="toggle-checkbox"><span class="toggle-switch" aria-hidden="true"><span class="toggle-knob"></span></span></label>
                     </div>
                 </section>
             </div>

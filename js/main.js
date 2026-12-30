@@ -52,8 +52,12 @@ function loadState() {
     }
 
 
-    if (appState.TOGGLES) {
+    if (appState.TOGGLES && appState.TOGGLE_DEFAULTS_VERSION === config.TOGGLE_DEFAULTS_VERSION) {
         state.setToggles(appState.TOGGLES);
+    } else {
+        // Saved before the current tested defaults: start from them once, then keep the user's changes
+        state.setToggles({ ...config.DEFAULT_PARAMETERS.TOGGLES });
+        console.log("main.js: Toggles reset to the tested defaults (version " + config.TOGGLE_DEFAULTS_VERSION + ").");
     }
     if (appState.strategyStates) state.setStrategyStates(appState.strategyStates);
     if (appState.patternMemory) state.setPatternMemory(appState.patternMemory);

@@ -25,8 +25,20 @@ function wrapBaseNumber(baseNum) {
     return baseNum;
 }
 
+// Position of each number on a wheel layout, cached per layout array
+const wheelIndexCache = new WeakMap();
+function wheelIndexOf(rouletteWheel, number) {
+    let map = wheelIndexCache.get(rouletteWheel);
+    if (!map) {
+        map = new Map(rouletteWheel.map((n, i) => [n, i]));
+        wheelIndexCache.set(rouletteWheel, map);
+    }
+    const index = map.get(number);
+    return index === undefined ? -1 : index;
+}
+
 function getNeighbours(number, count, rouletteWheel) {
-    const index = rouletteWheel.indexOf(number);
+    const index = wheelIndexOf(rouletteWheel, number);
     if (index === -1) return [];
     const neighbours = new Set();
     const wheelSize = rouletteWheel.length;
@@ -38,8 +50,8 @@ function getNeighbours(number, count, rouletteWheel) {
 }
 
 export function calculatePocketDistance(num1, num2, rouletteWheel) {
-    const index1 = rouletteWheel.indexOf(num1);
-    const index2 = rouletteWheel.indexOf(num2);
+    const index1 = wheelIndexOf(rouletteWheel, num1);
+    const index2 = wheelIndexOf(rouletteWheel, num2);
     if (index1 === -1 || index2 === -1) return Infinity;
     const directDistance = Math.abs(index1 - index2);
     const wrapAroundDistance = rouletteWheel.length - directDistance;
@@ -218,6 +230,10 @@ export function runNeighbourAnalysis(simulatedHistory, current_STRATEGY_CONFIG, 
     return analysis;
 }
 
+// The group whose zone sat closest to a resolved spin depends only on that spin and the
+// active groups, so it is worked out once per spin and reused (results are identical).
+const closestGroupCache = new WeakMap();
+
 export function calculateConditionalProbability(history, groupId, activePredictionTypes, allPredictionTypes, terminalMapping, rouletteWheel, useDynamicTerminalNeighbourCount, minSampleSize) {
     const validHistory = history.filter(item => item.winningNumber !== null && item.status !== 'pending');
     
@@ -227,6 +243,7 @@ export function calculateConditionalProbability(history, groupId, activePredicti
 
     let relevantOccurrences = 0;
     let groupHitCount = 0;
+    const cacheKey = activePredictionTypes.map(t => t.id).join(',') + (useDynamicTerminalNeighbourCount ? '|d' : '|s');
 
     for (let i = 1; i < validHistory.length; i++) {
         const previousItem = validHistory[i - 1];
@@ -234,8 +251,11 @@ export function calculateConditionalProbability(history, groupId, activePredicti
         
         let closestGroupId = null;
         let closestDistance = Infinity;
-        
-        activePredictionTypes.forEach(type => {
+
+        const cached = closestGroupCache.get(previousItem);
+        if (cached && cached.key === cacheKey && cached.n1 === previousItem.num1 && cached.n2 === previousItem.num2 && cached.win === previousItem.winningNumber) {
+            closestGroupId = cached.closestGroupId;
+        } else activePredictionTypes.forEach(type => {
             const predictionTypeDefinition = allPredictionTypes.find(t => t.id === type.id);
             if (!predictionTypeDefinition) return;
             
@@ -253,6 +273,9 @@ export function calculateConditionalProbability(history, groupId, activePredicti
                 }
             });
         });
+        if (!cached || cached.key !== cacheKey || cached.n1 !== previousItem.num1 || cached.n2 !== previousItem.num2 || cached.win !== previousItem.winningNumber) {
+            closestGroupCache.set(previousItem, { key: cacheKey, n1: previousItem.num1, n2: previousItem.num2, win: previousItem.winningNumber, closestGroupId });
+        }
         
         if (closestGroupId === groupId) {
             relevantOccurrences++;
@@ -509,8 +532,9 @@ function generateDetailedExplanation(candidates, bestCandidate, context) {
     }
 
     const sortedCandidates = [...candidates].sort((a, b) => b.score - a.score);
-    const topGroup = sortedCandidates[0];
-    const runnerUpGroup = sortedCandidates[1] || { type: { displayLabel: 'None' }, score: 0 };
+    // Describe the group actually recommended, which an override may have chosen over the top score
+    const topGroup = bestCandidate;
+    const runnerUpGroup = sortedCandidates.find(c => c !== bestCandidate) || { type: { displayLabel: 'None' }, score: 0 };
     const scoreGap = topGroup.score - runnerUpGroup.score;
 
     const recentWindow = Math.min(10, currentHistoryForTrend?.length || 0);
@@ -623,6 +647,51 @@ function generateDetailedExplanation(candidates, bestCandidate, context) {
     };
 }
 
+/**
+ * Hit rate of every group over the most recent resolved spins
+ * @returns {{resolved: number, rates: Object<string, number>}} rates are 0-1
+ */
+export function getRecentGroupHitRates(history, windowSize = 10) {
+    const recent = [...(history || [])]
+        .filter(item => item.winningNumber !== null && item.winningNumber !== undefined && Array.isArray(item.hitTypes))
+        .sort((a, b) => b.id - a.id)
+        .slice(0, windowSize);
+    const counts = {};
+    for (const item of recent) {
+        for (const id of item.hitTypes) counts[id] = (counts[id] || 0) + 1;
+    }
+    const rates = {};
+    for (const [id, hits] of Object.entries(counts)) rates[id] = hits / recent.length;
+    return { resolved: recent.length, rates };
+}
+
+/**
+ * Maps a toggles object (or the state module) to getRecommendation's flag arguments,
+ * so every caller passes the same set.
+ */
+export function toggleArgs(t) {
+    return {
+        useProximityBoostBool: !!t.useProximityBoost,
+        useWeightedZoneBool: !!t.useWeightedZone,
+        useNeighbourFocusBool: !!t.useNeighbourFocus,
+        useTrendConfirmationBool: !!t.useTrendConfirmation,
+        useAdaptivePlayBool: !!t.useAdaptivePlay,
+        useLessStrictBool: !!t.useLessStrict,
+        useTableChangeWarningsBool: !!t.useTableChangeWarnings,
+        useLowestPocketDistanceBool: !!t.useLowestPocketDistance,
+        useDynamicStrategyBool: !!t.useDynamicStrategy,
+        useDueForHitBool: !!t.useDueForHit,
+        useOffsetOneSpinBackBool: !!(t.useOffsetGroups && t.useOffsetOneSpinBack),
+        useNoWrapBool: !!t.useNoWrap,
+        useDynamicTerminalNeighbourCount: !!t.useDynamicTerminalNeighbourCount
+    };
+}
+
+/** True when a recommendation was an actual bet (Play or Strong Play) */
+export function isPlayedSignal(signal) {
+    return signal === 'Play' || signal === 'Strong Play';
+}
+
 export function getRecommendation(context) {
     const {
         trendStats, boardStats, neighbourScores,
@@ -633,6 +702,10 @@ export function getRecommendation(context) {
         isAiReadyBool, useTrendConfirmationBool, useAdaptivePlayBool, useLessStrictBool,
         useTableChangeWarningsBool, rollingPerformance, factorShiftStatus,
         useLowestPocketDistanceBool, 
+        useDynamicStrategyBool = false,
+        useDueForHitBool = false,
+        useOffsetOneSpinBackBool = false,
+        useNoWrapBool = false,
         sectorContextProvider = null,
         numberContextProvider = null,
         current_STRATEGY_CONFIG,
@@ -690,6 +763,7 @@ export function getRecommendation(context) {
         
         details.rawBaseNum = rawBaseNum;
         details.wrappedBaseNum = baseNum;
+        details.outOfRange = rawBaseNum < 0 || rawBaseNum > 36;
 
         const terminals = terminalMapping?.[baseNum] || [];
         const hitZone = getHitZone(baseNum, terminals, lastWinningNumber, useDynamicTerminalNeighbourCount, terminalMapping, rouletteWheel);
@@ -740,14 +814,19 @@ export function getRecommendation(context) {
         details.individualScores['Streak'] = rawStreakPoints;
         if (details.currentStreak >= 2) details.reason.push('Streak');
 
-        // 3. Proximity Score (IF TOGGLED)
-        if (useProximityBoostBool && lastWinningNumber !== null && hitZone.length > 0) {
+        // Distance from the last spin to this hit zone (used by proximity and lowest pocket distance)
+        if (lastWinningNumber !== null && hitZone.length > 0) {
             let minDist = Infinity;
             hitZone.forEach(zoneNum => {
                 const dist = calculatePocketDistance(zoneNum, lastWinningNumber, rouletteWheel);
                 if (dist < minDist) minDist = dist;
             });
             details.predictiveDistance = minDist;
+        }
+
+        // 3. Proximity Score (IF TOGGLED)
+        if (useProximityBoostBool && details.predictiveDistance !== Infinity) {
+            const minDist = details.predictiveDistance;
             if (minDist <= current_STRATEGY_CONFIG.proximityMaxDistance) {
                 const rawProximityPoints = (current_STRATEGY_CONFIG.proximityMaxDistance - minDist) * current_STRATEGY_CONFIG.proximityMultiplier;
                 rawScore += rawProximityPoints;
@@ -850,6 +929,14 @@ export function getRecommendation(context) {
             finalCalculatedScore *= details.overlapPenalty;
         }
 
+        // Neighbour focus: the hottest neighbour-analysis numbers inside this hit zone (display only)
+        if (useNeighbourFocusBool && neighbourScores) {
+            details.focusNumbers = hitZone
+                .filter(n => neighbourScores[n] && neighbourScores[n].success > 0.1)
+                .sort((a, b) => neighbourScores[b].success - neighbourScores[a].success)
+                .slice(0, 3);
+        }
+
         details.finalScore = finalCalculatedScore;
         details.baseScore = rawHitRatePoints + rawStreakPoints;
         details.primaryDrivingFactor = mostInfluentialFactor;
@@ -884,7 +971,72 @@ export function getRecommendation(context) {
     }
 
     candidates.sort((a, b) => b.score - a.score);
-    let bestCandidate = candidates[0];
+
+    // "No bet outside 0-36": a group whose target falls off the wheel can't be recommended
+    let eligible = useNoWrapBool ? candidates.filter(c => !c.details.outOfRange) : candidates;
+    if (eligible.length === 0) {
+        return {
+            html: '<span class="text-gray-500">No bet</span><br><span class="text-xs">Every target is outside 0-36.</span>',
+            bestCandidate: null,
+            details: null,
+            signal: "Wait",
+            reason: "Targets outside 0-36",
+            detailedExplanation: null
+        };
+    }
+
+    let bestCandidate = eligible[0];
+    let overrideReason = null;
+    const recentStats = getRecentGroupHitRates(currentHistoryForTrend, current_STRATEGY_CONFIG.DYNAMIC_STRATEGY_WINDOW || 10);
+
+    // Dynamic best strategy: play the group with the best recent hit rate
+    if (useDynamicStrategyBool && recentStats.resolved >= (current_STRATEGY_CONFIG.DYNAMIC_STRATEGY_MIN_SPINS || 5)) {
+        const pick = [...eligible].sort((a, b) =>
+            (recentStats.rates[b.type.id] || 0) - (recentStats.rates[a.type.id] || 0) || b.score - a.score)[0];
+        if (pick) {
+            bestCandidate = pick;
+            overrideReason = `Best recent group (${((recentStats.rates[pick.type.id] || 0) * 100).toFixed(0)}% of last ${recentStats.resolved})`;
+        }
+    }
+
+    // Due for a hit: play the group running furthest below its own long-run hit rate
+    if (useDueForHitBool && recentStats.resolved >= (current_STRATEGY_CONFIG.DYNAMIC_STRATEGY_MIN_SPINS || 5)) {
+        const minDeficit = current_STRATEGY_CONFIG.DUE_FOR_HIT_MIN_DEFICIT || 15;
+        let due = null;
+        let dueDeficit = 0;
+        for (const c of eligible) {
+            const stats = boardStats[c.type.id];
+            if (!stats || stats.total < 10) continue;
+            const deficit = c.details.hitRate - (recentStats.rates[c.type.id] || 0) * 100;
+            if (deficit >= minDeficit && deficit > dueDeficit) {
+                due = c;
+                dueDeficit = deficit;
+            }
+        }
+        if (due) {
+            bestCandidate = due;
+            overrideReason = `Due for a hit (${dueDeficit.toFixed(0)} points below its average)`;
+        }
+    }
+
+    // Offset strategy: keep the offset that would have won on the last spin
+    if (useOffsetOneSpinBackBool) {
+        const lastResolved = [...(currentHistoryForTrend || [])]
+            .filter(item => item.winningNumber !== null && item.winningNumber !== undefined)
+            .sort((a, b) => a.id - b.id)
+            .pop();
+        const wonLastSpin = new Set((lastResolved?.hitTypes || []).filter(id => id.startsWith('offset')));
+        const kept = eligible.filter(c => wonLastSpin.has(c.type.id));
+        if (kept.length > 0) {
+            bestCandidate = kept[0]; // highest score among the offsets that would have won
+            overrideReason = `Kept offset ${bestCandidate.type.label} (it covered the last spin)`;
+        }
+    }
+
+    if (overrideReason) {
+        bestCandidate.details.reason.unshift(overrideReason);
+        bestCandidate.details.overrideReason = overrideReason;
+    }
 
     if (bestCandidate.score <= 0) {
         return { 
@@ -949,7 +1101,15 @@ export function getRecommendation(context) {
             }
         }
     } else {
-        signal = finalScore >= current_STRATEGY_CONFIG.SIMPLE_PLAY_THRESHOLD ? "Play" : "Wait";
+        const playThreshold = useLessStrictBool
+            ? Math.min(current_STRATEGY_CONFIG.SIMPLE_PLAY_THRESHOLD, current_STRATEGY_CONFIG.LESS_STRICT_PLAY_THRESHOLD)
+            : current_STRATEGY_CONFIG.SIMPLE_PLAY_THRESHOLD;
+        signal = finalScore >= playThreshold ? "Play" : "Wait";
+        if (useLessStrictBool && signal === "Wait" &&
+            bestCandidate.details.hitRate >= current_STRATEGY_CONFIG.LESS_STRICT_HIGH_HIT_RATE_THRESHOLD &&
+            bestCandidate.details.currentStreak >= current_STRATEGY_CONFIG.LESS_STRICT_MIN_STREAK) {
+            signal = "Play";
+        }
     }
 
     if (useTrendConfirmationBool && signal !== "Wait" && signal !== "Avoid Play") {
@@ -977,4 +1137,128 @@ export function getRecommendation(context) {
         detailedExplanation,
         allCandidates: candidates
     };
+}
+/**
+ * Replays a run of spins through the recommendation engine, the way the app does
+ * when history is loaded: each spin after the first two becomes a calculation
+ * (num1 = two spins back, num2 = previous spin) resolved against that spin.
+ * Used by the app (history loads, strategy changes) and by offline testing, so
+ * both run exactly the same logic.
+ *
+ * @param {number[]} spins - Oldest first
+ * @param {Object} opts
+ * @param {Object} opts.toggles - Strategy toggles (useAdvancedCalculations, useOffsetGroups, ...)
+ * @param {Object} opts.strategyConfig
+ * @param {Object} opts.adaptiveRates
+ * @param {Array}  opts.activePredictionTypes
+ * @param {Array}  opts.allPredictionTypes
+ * @param {Object} opts.terminalMapping
+ * @param {Array}  opts.rouletteWheel
+ * @param {Object|null} [opts.contextProvider] - Streak context provider (display only)
+ * @param {number} [opts.baseId] - First history item id
+ * @returns {Array} History items, oldest first, each with recommendationDetails.signal
+ */
+export function simulateHistory(spins, opts) {
+    const {
+        toggles, strategyConfig, adaptiveRates, activePredictionTypes, allPredictionTypes,
+        terminalMapping, rouletteWheel, contextProvider = null, baseId = Date.now()
+    } = opts;
+    const flags = toggleArgs(toggles);
+    const localHistory = [];
+    const winsLog = [];
+    const influences = {
+        'Hit Rate': 1.0, 'Streak': 1.0, 'Proximity to Last Spin': 1.0,
+        'Hot Zone Weighting': 1.0, 'High AI Confidence': 1.0, 'Statistical Trends': 1.0
+    };
+
+    if (!Array.isArray(spins) || spins.length < 3) return localHistory;
+
+    for (let i = 2; i < spins.length; i++) {
+        const num1 = spins[i - 2];
+        const num2 = spins[i - 1];
+        const winningNumber = spins[i];
+
+        for (const factorName in influences) {
+            influences[factorName] = Math.max(adaptiveRates.MIN_INFLUENCE, influences[factorName] * adaptiveRates.FORGET_FACTOR);
+        }
+
+        const trendStats = calculateTrendStats(localHistory, strategyConfig, activePredictionTypes, allPredictionTypes, terminalMapping, rouletteWheel);
+        const boardStats = getBoardStateStats(localHistory, strategyConfig, activePredictionTypes, allPredictionTypes, terminalMapping, rouletteWheel);
+        const neighbourScores = runNeighbourAnalysis(localHistory, strategyConfig, flags.useDynamicTerminalNeighbourCount, allPredictionTypes, terminalMapping, rouletteWheel);
+        const rollingPerformance = calculateRollingPerformance(localHistory, strategyConfig.WARNING_ROLLING_WINDOW_SIZE, strategyConfig.WARNING_MIN_PLAYS_FOR_EVAL);
+
+        const recommendation = getRecommendation({
+            trendStats, boardStats, neighbourScores, inputNum1: num1, inputNum2: num2,
+            isForWeightUpdate: false, aiPredictionData: null, currentAdaptiveInfluences: influences,
+            lastWinningNumber: winsLog.length > 0 ? winsLog[winsLog.length - 1] : null,
+            ...flags,
+            isAiReadyBool: false,
+            rollingPerformance, factorShiftStatus: null,
+            isCurrentRepeat: false, isCurrentNeighborHit: false,
+            sectorContextProvider: contextProvider,
+            current_STRATEGY_CONFIG: strategyConfig,
+            current_ADAPTIVE_LEARNING_RATES: adaptiveRates,
+            activePredictionTypes,
+            currentHistoryForTrend: localHistory,
+            allPredictionTypes, terminalMapping, rouletteWheel
+        });
+
+        const details = recommendation.bestCandidate
+            ? { ...recommendation.bestCandidate.details, signal: recommendation.signal }
+            : null;
+        const item = {
+            id: baseId + i,
+            num1, num2, difference: Math.abs(num2 - num1),
+            status: 'pending', hitTypes: [], typeSuccessStatus: {}, winningNumber: null, pocketDistance: null,
+            recommendedGroupId: recommendation.bestCandidate ? recommendation.bestCandidate.type.id : null,
+            recommendationDetails: details
+        };
+
+        evaluateCalculationStatus(item, winningNumber, flags.useDynamicTerminalNeighbourCount, activePredictionTypes, terminalMapping, rouletteWheel);
+
+        if (item.recommendedGroupId && details?.primaryDrivingFactor && details.finalScore > 0 && details.signal !== 'Avoid Play') {
+            const primaryFactor = details.primaryDrivingFactor;
+            const magnitude = Math.max(0, details.finalScore - adaptiveRates.CONFIDENCE_WEIGHTING_MIN_THRESHOLD) * adaptiveRates.CONFIDENCE_WEIGHTING_MULTIPLIER;
+            if (influences[primaryFactor] === undefined) influences[primaryFactor] = 1.0;
+            if (item.hitTypes.includes(item.recommendedGroupId)) {
+                influences[primaryFactor] = Math.min(adaptiveRates.MAX_INFLUENCE, influences[primaryFactor] + adaptiveRates.SUCCESS + magnitude);
+            } else {
+                influences[primaryFactor] = Math.max(adaptiveRates.MIN_INFLUENCE, influences[primaryFactor] - (adaptiveRates.FAILURE + magnitude));
+            }
+        }
+
+        localHistory.push(item);
+        winsLog.push(winningNumber);
+    }
+
+    return localHistory;
+}
+
+/**
+ * Win/loss record of a history: only spins where the app said Play or Strong Play.
+ * Stake is one unit on every number in the recommended hit zone; a straight-up win
+ * returns 36 units (35 + the stake) on the winning number.
+ */
+export function scoreHistory(history) {
+    let wins = 0, losses = 0, net = 0, staked = 0;
+    for (const item of history) {
+        if (!item.recommendedGroupId || item.winningNumber === null || item.winningNumber === undefined) continue;
+        const d = item.recommendationDetails;
+        const played = d && (d.signal !== undefined ? isPlayedSignal(d.signal) : d.finalScore > 0);
+        if (!played) continue;
+        const zone = d.hitZone || [];
+        staked += zone.length;
+        // Judge by the numbers actually bet on (the zone shown when the call was made)
+        const won = zone.length > 0
+            ? zone.includes(item.winningNumber)
+            : (item.hitTypes || []).includes(item.recommendedGroupId);
+        if (won) {
+            wins++;
+            net += 36 - zone.length;
+        } else {
+            losses++;
+            net -= zone.length;
+        }
+    }
+    return { wins, losses, plays: wins + losses, net, staked };
 }

@@ -41,6 +41,22 @@ export let useDueForHit = config.DEFAULT_PARAMETERS.TOGGLES.useDueForHit;
 export let useNeighbourFocus = config.DEFAULT_PARAMETERS.TOGGLES.useNeighbourFocus;
 export let useLessStrict = config.DEFAULT_PARAMETERS.TOGGLES.useLessStrict;
 export let useDynamicTerminalNeighbourCount = config.DEFAULT_PARAMETERS.TOGGLES.useDynamicTerminalNeighbourCount;
+export let useOffsetGroups = config.DEFAULT_PARAMETERS.TOGGLES.useOffsetGroups;
+export let useOffsetOneSpinBack = config.DEFAULT_PARAMETERS.TOGGLES.useOffsetOneSpinBack;
+export let useNoWrap = config.DEFAULT_PARAMETERS.TOGGLES.useNoWrap;
+
+// Every strategy toggle name, in one place
+export const TOGGLE_KEYS = Object.keys(config.DEFAULT_PARAMETERS.TOGGLES);
+
+/** Current toggle values as a plain object */
+export function getToggles() {
+    return {
+        useTrendConfirmation, useWeightedZone, useProximityBoost, usePocketDistance, useLowestPocketDistance,
+        useAdvancedCalculations, useDynamicStrategy, useAdaptivePlay, useTableChangeWarnings,
+        useDueForHit, useNeighbourFocus, useLessStrict, useDynamicTerminalNeighbourCount,
+        useOffsetGroups, useOffsetOneSpinBack, useNoWrap
+    };
+}
 
 // --- State Modifying Functions ---
 export function setHistory(newHistory) { history = newHistory; }
@@ -75,6 +91,11 @@ export function setToggles(toggles) {
     useNeighbourFocus = toggles.useNeighbourFocus;
     useLessStrict = toggles.useLessStrict;
     useDynamicTerminalNeighbourCount = toggles.useDynamicTerminalNeighbourCount;
+    // Saved states from before these toggles existed fall back to the defaults
+    const d = config.DEFAULT_PARAMETERS.TOGGLES;
+    useOffsetGroups = toggles.useOffsetGroups ?? d.useOffsetGroups;
+    useOffsetOneSpinBack = toggles.useOffsetOneSpinBack ?? d.useOffsetOneSpinBack;
+    useNoWrap = toggles.useNoWrap ?? d.useNoWrap;
 }
 
 export function saveState() {
@@ -85,11 +106,8 @@ export function saveState() {
         patternMemory,
         adaptiveFactorInfluences,
         currentPendingCalculationId, // NEW: Save the pending ID
-        TOGGLES: {
-            useTrendConfirmation, useWeightedZone, useProximityBoost, usePocketDistance, useLowestPocketDistance,
-            useAdvancedCalculations, useDynamicStrategy, useAdaptivePlay, useTableChangeWarnings,
-            useDueForHit, useNeighbourFocus, useLessStrict, useDynamicTerminalNeighbourCount
-        },
+        TOGGLES: getToggles(),
+        TOGGLE_DEFAULTS_VERSION: config.TOGGLE_DEFAULTS_VERSION,
         STRATEGY_CONFIG: config.STRATEGY_CONFIG,
         ADAPTIVE_LEARNING_RATES: config.ADAPTIVE_LEARNING_RATES
     }));

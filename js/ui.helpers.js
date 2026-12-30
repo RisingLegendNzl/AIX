@@ -242,6 +242,7 @@ export function initializeDomReferences() {
         'lowestPocketDistanceToggle', 'advancedCalculationsToggle', 'dynamicStrategyToggle',
         'adaptivePlayToggle', 'tableChangeWarningsToggle', 'dueForHitToggle', 'neighbourFocusToggle',
         'lessStrictModeToggle', 'dynamicTerminalNeighbourCountToggle',
+        'offsetGroupsToggle', 'offsetOneSpinBackToggle', 'noWrapToggle',
         'rouletteWheelContainer', 'rouletteLegend', 'strategyWeightsDisplay', 'winningNumberInput',
         'historyInfoToggle', 'historyInfoDropdown', 'winCount', 'lossCount', 'optimizationStatus',
         'optimizationResult', 'bestFitnessResult', 'bestParamsResult', 'applyBestParamsButton',
@@ -253,7 +254,7 @@ export function initializeDomReferences() {
         'optimizeCoreStrategyToggle', 'optimizeAdaptiveRatesToggle',
         // Live table elements (Evolution Roulette Results API)
         'apiConnectButton', 'apiTableBoard', 'apiPlanSummary', 'apiPollInfo',
-        'apiHistoryDepth', 'apiReplayCount', 'liveStatusPill', 'spinStrip',
+        'apiHistoryDepth', 'apiReplayCount', 'apiHistoryCost', 'liveStatusPill', 'spinStrip',
         'apiAutoToggle', 'apiLiveButton', 
         'apiRefreshButton', 'apiLoadHistoryButton', 'apiStatusMessage',
         // NEW: Historical data indicator

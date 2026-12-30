@@ -112,22 +112,77 @@ function renderPlanSummary() {
     const limit = q.limit ?? plan?.requests_per_month ?? null;
     const used = q.used ?? usage?.requests ?? null;
     const remaining = q.remaining ?? (limit !== null && used !== null ? limit - used : null);
-    const tableMeta = tableRegistry.find(t => t.table_id === selectedTable());
     const ends = plan?.ends_at ? new Date(plan.ends_at) : null;
+    const roundsLeft = roundsRemaining();
 
     const rows = [
         ['Plan', plan?.name ? esc(plan.name) : 'RapidAPI'],
         ['Requests', limit !== null
             ? `${formatCount(remaining)} of ${formatCount(limit)} left`
             : (used !== null ? `${formatCount(used)} used` : '—')],
-        ['History', tableMeta && Number.isFinite(tableMeta.history_days)
-            ? `${tableMeta.history_days} days for this table`
-            : (Number.isFinite(plan?.history_spins) ? `${formatCount(plan.history_spins)} rounds` : '—')],
+        ['History rounds', roundsLeft !== null
+            ? (Number.isFinite(usage?.rounds)
+                ? `${formatCount(roundsLeft)} of ${formatCount(plan.rounds_per_month)} left`
+                : `${formatCount(plan.rounds_per_month)} a month`)
+            : '—'],
+        ['History kept', Number.isFinite(plan?.window_days) ? formatWindow(plan.window_days) : '—'],
         ['Resets', q.resetAt ? q.resetAt.toLocaleDateString() : (ends && !isNaN(ends) ? ends.toLocaleDateString() : '—')]
     ];
 
     dom.apiPlanSummary.hidden = false;
     dom.apiPlanSummary.innerHTML = rows.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('');
+    renderHistoryCost();
+}
+
+/** History rounds left this month, when the plan reports a monthly round allowance */
+function roundsRemaining() {
+    const meta = apiContext.getMeta();
+    const perMonth = meta?.plan?.rounds_per_month;
+    if (!Number.isFinite(perMonth)) return null;
+    const usedRounds = Number.isFinite(meta?.usage?.rounds) ? meta.usage.rounds : 0;
+    return Math.max(0, perMonth - usedRounds);
+}
+
+/** "6 hours", "5 days" from a plan's window_days */
+function formatWindow(days) {
+    if (days < 1) return `last ${Math.round(days * 24)} hours`;
+    return `last ${Math.round(days)} ${Math.round(days) === 1 ? 'day' : 'days'}`;
+}
+
+/**
+ * Explains what a history load costs and greys out depths the plan can't serve,
+ * so one click can't spend most of a month's history allowance.
+ */
+function renderHistoryCost() {
+    if (!dom.apiHistoryDepth) return;
+    const plan = apiContext.getMeta()?.plan;
+    const left = roundsRemaining();
+    const perRequest = Number.isFinite(plan?.max_depth) ? plan.max_depth : null;
+    // Rough rounds in the plan window, at the fastest Evolution pace (~25 s a spin)
+    const windowRounds = Number.isFinite(plan?.window_days) ? Math.floor(plan.window_days * 86400 / 25) : null;
+
+    for (const option of dom.apiHistoryDepth.options) {
+        const n = option.value === 'all' ? (windowRounds ?? Infinity) : parseInt(option.value, 10);
+        option.disabled = (left !== null && n > left) || (windowRounds !== null && option.value !== 'all' && n > windowRounds * 1.2);
+    }
+    if (dom.apiHistoryDepth.selectedOptions[0]?.disabled) {
+        const firstOk = [...dom.apiHistoryDepth.options].find(o => !o.disabled);
+        if (firstOk) dom.apiHistoryDepth.value = firstOk.value;
+    }
+
+    if (!dom.apiHistoryCost) return;
+    if (!plan) { dom.apiHistoryCost.textContent = ''; return; }
+    const value = dom.apiHistoryDepth.value;
+    const rounds = value === 'all' ? (windowRounds ?? 0) : parseInt(value, 10);
+    const requests = perRequest ? Math.ceil(rounds / perRequest) : null;
+    const parts = [`Uses about ${formatCount(rounds)} history rounds`];
+    if (requests) parts[0] += ` and ${requests} ${requests === 1 ? 'request' : 'requests'}`;
+    if (left !== null) {
+        parts.push(Number.isFinite(apiContext.getMeta()?.usage?.rounds)
+            ? `you have ${formatCount(left)} rounds left this month`
+            : `your plan allows ${formatCount(plan.rounds_per_month)} a month`);
+    }
+    dom.apiHistoryCost.textContent = parts.join('; ') + '.';
 }
 
 function renderPollInfo() {
@@ -349,8 +404,10 @@ async function loadHistory() {
 
     try {
         setStatus('Loading history…');
+        const planDepth = apiContext.getMeta()?.plan?.max_depth;
         const result = await evo.getHistory(table, {
             maxRounds,
+            pageSize: Number.isFinite(planDepth) ? planDepth : 1000,
             onPage: ({ pages, rounds, pageLimit }) => {
                 setStatus(`Loading history: ${formatCount(rounds)} rounds, ${pages} ${pages === 1 ? 'request' : 'requests'}` +
                     (pageLimit ? ` (up to ${formatCount(pageLimit)} per request on your plan)` : ''));
@@ -578,4 +635,5 @@ export function attachApiEventHandlers() {
 
     dom.apiRefreshButton?.addEventListener('click', () => primeFromTable());
     dom.apiLoadHistoryButton?.addEventListener('click', loadHistory);
+    dom.apiHistoryDepth?.addEventListener('change', renderHistoryCost);
 }

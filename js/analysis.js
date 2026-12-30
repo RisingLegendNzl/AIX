@@ -1,7 +1,7 @@
 // analysis.js
 
 // --- IMPORTS ---
-import { calculateTrendStats, getBoardStateStats, runNeighbourAnalysis as runSharedNeighbourAnalysis, getRecommendation, evaluateCalculationStatus } from './shared-logic.js';
+import { calculateTrendStats, getBoardStateStats, runNeighbourAnalysis as runSharedNeighbourAnalysis, getRecommendation, evaluateCalculationStatus, toggleArgs, simulateHistory, calculateRollingPerformance as calculateSharedRollingPerformance } from './shared-logic.js';
 import * as config from './config.js';
 import * as state from './state.js';
 import * as ui from './ui.js';
@@ -248,78 +248,15 @@ export function isNeighborHit(winningNumber, history, recentHistoryLength = conf
 
 
 function runSimulationOnHistory(spinsToProcess) {
-    const localHistory = [];
-    let localConfirmedWinsLog = [];
-    let localAdaptiveFactorInfluences = {
-        'Hit Rate': 1.0, 'Streak': 1.0, 'Proximity to Last Spin': 1.0,
-        'Hot Zone Weighting': 1.0, 'High AI Confidence': 1.0, 'Statistical Trends': 1.0
-    };
-    if (spinsToProcess.length < 3) return [];
-
-    let wins = 0;
-    let losses = 0;
-
-    for (let i = 2; i < spinsToProcess.length; i++) {
-        const num1 = spinsToProcess[i - 2];
-        const num2 = spinsToProcess[i - 1];
-        const winningNumber = spinsToProcess[i];
-        
-        for (const factorName in localAdaptiveFactorInfluences) {
-            localAdaptiveFactorInfluences[factorName] = Math.max(config.ADAPTIVE_LEARNING_RATES.MIN_INFLUENCE, localAdaptiveFactorInfluences[factorName] * config.ADAPTIVE_LEARNING_RATES.FORGET_FACTOR);
-        }
-
-        const trendStats = calculateTrendStats(localHistory, config.STRATEGY_CONFIG, state.activePredictionTypes, config.allPredictionTypes, config.terminalMapping, config.rouletteWheel);
-        const boardStats = getBoardStateStats(localHistory, config.STRATEGY_CONFIG, state.activePredictionTypes, config.allPredictionTypes, config.terminalMapping, config.rouletteWheel);
-        const neighbourScores = runSharedNeighbourAnalysis(localHistory, config.STRATEGY_CONFIG, state.useDynamicTerminalNeighbourCount, config.allPredictionTypes, config.terminalMapping, config.rouletteWheel);
-
-        const recommendation = getRecommendation({
-            trendStats, boardStats, neighbourScores, inputNum1: num1, inputNum2: num2,
-            isForWeightUpdate: false, aiPredictionData: null, currentAdaptiveInfluences: localAdaptiveFactorInfluences,
-            lastWinningNumber: localConfirmedWinsLog.length > 0 ? localConfirmedWinsLog[localConfirmedWinsLog.length - 1] : null,
-            useProximityBoostBool: state.useProximityBoost, useWeightedZoneBool: state.useWeightedZone,
-            useNeighbourFocusBool: state.useNeighbourFocus, isAiReadyBool: false,
-            useTrendConfirmationBool: state.useTrendConfirmation, useAdaptivePlayBool: state.useAdaptivePlay, useLessStrictBool: state.useLessStrict,
-            current_STRATEGY_CONFIG: config.STRATEGY_CONFIG,
-            current_ADAPTIVE_LEARNING_RATES: config.ADAPTIVE_LEARNING_RATES, currentHistoryForTrend: localHistory,
-            activePredictionTypes: state.activePredictionTypes,
-            useDynamicTerminalNeighbourCount: state.useDynamicTerminalNeighbourCount, allPredictionTypes: config.allPredictionTypes,
-            terminalMapping: config.terminalMapping, rouletteWheel: config.rouletteWheel
-        });
-
-        const newHistoryItem = {
-            id: Date.now() + i,
-            num1,
-            num2,
-            difference: Math.abs(num2 - num1),
-            status: 'resolved',
-            hitTypes: [],
-            typeSuccessStatus: {},
-            winningNumber,
-            recommendedGroupId: recommendation.bestCandidate?.type.id || null,
-            recommendationDetails: recommendation.bestCandidate?.details || null
-        };
-
-        evaluateCalculationStatus(newHistoryItem, winningNumber, state.useDynamicTerminalNeighbourCount, state.activePredictionTypes, config.terminalMapping, config.rouletteWheel);
-        localHistory.push(newHistoryItem);
-
-        if (newHistoryItem.recommendedGroupId && newHistoryItem.recommendationDetails?.primaryDrivingFactor) {
-            const primaryFactor = newHistoryItem.recommendationDetails.primaryDrivingFactor;
-            const influenceChangeMagnitude = Math.max(0, newHistoryItem.recommendationDetails.finalScore - config.ADAPTIVE_LEARNING_RATES.CONFIDENCE_WEIGHTING_MIN_THRESHOLD) * config.ADAPTIVE_LEARNING_RATES.CONFIDENCE_WEIGHTING_MULTIPLIER;
-            
-            if (localAdaptiveFactorInfluences[primaryFactor] === undefined) localAdaptiveFactorInfluences[primaryFactor] = 1.0;
-            if (newHistoryItem.hitTypes.includes(newHistoryItem.recommendedGroupId)) {
-                localAdaptiveFactorInfluences[primaryFactor] = Math.min(config.ADAPTIVE_LEARNING_RATES.MAX_INFLUENCE, localAdaptiveFactorInfluences[primaryFactor] + (config.ADAPTIVE_LEARNING_RATES.SUCCESS + influenceChangeMagnitude));
-            } else {
-                localAdaptiveFactorInfluences[primaryFactor] = Math.max(config.ADAPTIVE_LEARNING_RATES.MIN_INFLUENCE, localAdaptiveFactorInfluences[primaryFactor] - (config.ADAPTIVE_LEARNING_RATES.FAILURE + influenceChangeMagnitude));
-            }
-        }
-
-        if (winningNumber !== null) {
-            localConfirmedWinsLog.push(winningNumber);
-        }
-    }
-
-    return localHistory;
+    return simulateHistory(spinsToProcess, {
+        toggles: state.getToggles(),
+        strategyConfig: config.STRATEGY_CONFIG,
+        adaptiveRates: config.ADAPTIVE_LEARNING_RATES,
+        activePredictionTypes: state.activePredictionTypes,
+        allPredictionTypes: config.allPredictionTypes,
+        terminalMapping: config.terminalMapping,
+        rouletteWheel: config.rouletteWheel
+    });
 }
 
 export async function runAllAnalyses(winningNumber = null) {
@@ -334,7 +271,7 @@ export async function runAllAnalyses(winningNumber = null) {
     const boardStats = getBoardStateStats(state.history, config.STRATEGY_CONFIG, state.activePredictionTypes, config.allPredictionTypes, config.terminalMapping, config.rouletteWheel);
     const neighbourScores = runSharedNeighbourAnalysis(state.history, config.STRATEGY_CONFIG, state.useDynamicTerminalNeighbourCount, config.allPredictionTypes, config.terminalMapping, config.rouletteWheel);
     
-    const rollingPerformance = calculateRollingPerformance(state.history, config.STRATEGY_CONFIG); 
+    const rollingPerformance = calculateSharedRollingPerformance(state.history, config.STRATEGY_CONFIG.WARNING_ROLLING_WINDOW_SIZE, config.STRATEGY_CONFIG.WARNING_MIN_PLAYS_FOR_EVAL);
     const factorShiftStatus = analyzeFactorShift(state.history, config.STRATEGY_CONFIG);
 
     ui.renderAnalysisList(neighbourScores);
@@ -367,6 +304,7 @@ export async function runAllAnalyses(winningNumber = null) {
             useLowestPocketDistanceBool: state.useLowestPocketDistance, 
             isCurrentRepeat: isRepeatNumber(lastWinning, state.history), 
             isCurrentNeighborHit: isNeighborHit(lastWinning, state.history), 
+            ...toggleArgs(state),
             current_STRATEGY_CONFIG: config.STRATEGY_CONFIG, current_ADAPTIVE_LEARNING_RATES: config.ADAPTIVE_LEARNING_RATES,
             activePredictionTypes: state.activePredictionTypes,
             currentHistoryForTrend: state.history, useDynamicTerminalNeighbourCount: state.useDynamicTerminalNeighbourCount,
@@ -391,9 +329,7 @@ export async function runAllAnalyses(winningNumber = null) {
 }
 
 export function updateActivePredictionTypes() {
-    const newActiveTypes = state.useAdvancedCalculations 
-        ? config.allPredictionTypes 
-        : config.allPredictionTypes.filter(type => type.id.startsWith('diff'));
+    const newActiveTypes = config.getActivePredictionTypes(state.getToggles());
     state.setActivePredictionTypes(newActiveTypes);
     
     ui.updateRouletteLegend();

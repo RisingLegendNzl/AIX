@@ -90,13 +90,22 @@ export const DEFAULT_PARAMETERS = {
         useAdvancedCalculations: false,
         useDynamicStrategy: false,
         useAdaptivePlay: false, 
-        useTableChangeWarnings: false, 
+        // On after the Dec 2026 test of every combination on real spins: it skips bets during
+        // cold patches, which cut plays by about 40% and the money lost with them
+        useTableChangeWarnings: true, 
         useDueForHit: false,
         useNeighbourFocus: false,
         useLessStrict: false, 
         useDynamicTerminalNeighbourCount: false,
+        // On: the only other switch that helped on both real test stretches (no effect on a fair wheel)
+        useOffsetGroups: true,
+        useOffsetOneSpinBack: false,
+        useNoWrap: false,
     }
 };
+
+// Bump when DEFAULT_PARAMETERS.TOGGLES changes so saved setups move to the new defaults once
+export const TOGGLE_DEFAULTS_VERSION = 2;
 
 // --- STRATEGY PRESETS ---
 export const STRATEGY_PRESETS = {
@@ -239,8 +248,29 @@ export const allPredictionTypes = [
     { id: 'diffPlus', label: 'Plus', displayLabel: 'Plus Group', colorClass: 'bg-red-500', textColor: '#dc2626', calculateBase: (n1, n2) => Math.abs(n2 - n1) + 1 },
     { id: 'sumMinus', label: 'Sum (-1)', displayLabel: '+ and -1', colorClass: 'bg-sumMinus', textColor: '#8b5cf6', calculateBase: (n1, n2) => (n1 + n2) - 1 },
     { id: 'sumResult', label: 'Sum Result', displayLabel: '+', colorClass: 'bg-sumResult', textColor: '#10b981', calculateBase: (n1, n2) => (n1 + n2) },
-    { id: 'sumPlus', label: 'Sum (+1)', displayLabel: '+ and +1', colorClass: 'bg-sumPlus', textColor: '#f43f5e', calculateBase: (n1, n2) => (n1 + n2) + 1 }
+    { id: 'sumPlus', label: 'Sum (+1)', displayLabel: '+ and +1', colorClass: 'bg-sumPlus', textColor: '#f43f5e', calculateBase: (n1, n2) => (n1 + n2) + 1 },
+    // Offset groups: the last number (n2) plus or minus a small offset
+    { id: 'offsetMinus2', label: '−2', displayLabel: 'Last −2', colorClass: 'bg-offset', textColor: '#7dd3fc', calculateBase: (n1, n2) => n2 - 2 },
+    { id: 'offsetMinus1', label: '−1', displayLabel: 'Last −1', colorClass: 'bg-offset', textColor: '#a5f3fc', calculateBase: (n1, n2) => n2 - 1 },
+    { id: 'offsetPlus1', label: '+1', displayLabel: 'Last +1', colorClass: 'bg-offset', textColor: '#fde68a', calculateBase: (n1, n2) => n2 + 1 },
+    { id: 'offsetPlus2', label: '+2', displayLabel: 'Last +2', colorClass: 'bg-offset', textColor: '#fdba74', calculateBase: (n1, n2) => n2 + 2 }
 ];
+
+// The AI model is trained on these six groups only; adding groups would change the
+// saved model's shape, so the offset groups are scored without AI input.
+export const aiPredictionTypes = allPredictionTypes.filter(type => type.id.startsWith('diff') || type.id.startsWith('sum'));
+
+/**
+ * Groups that compete for the recommendation under the given toggles
+ * @param {Object} toggles - Object with useAdvancedCalculations / useOffsetGroups
+ */
+export function getActivePredictionTypes(toggles) {
+    return allPredictionTypes.filter(type =>
+        type.id.startsWith('diff') ||
+        (type.id.startsWith('sum') && toggles.useAdvancedCalculations) ||
+        (type.id.startsWith('offset') && toggles.useOffsetGroups)
+    );
+}
 
 export const clonablePredictionTypes = allPredictionTypes.map(type => ({
     id: type.id,
