@@ -351,6 +351,8 @@ export async function handleStrategyChange() {
     console.log("handleStrategyChange: History re-simulated and set.");
 
     await runAllAnalyses();
+    ui.renderHistory();
+    ui.updateWinLossCounter();
     ui.updateMainRecommendationDisplay(); 
     console.log("handleStrategyChange: UI updated based on strategy change.");
 }

@@ -95,8 +95,21 @@ export const DEFAULT_PARAMETERS = {
         useOffsetGroups: true,
         useOffsetOneSpinBack: false,
         useNoWrap: true,
+        // Bet size: which numbers the recommendation puts chips on (see BET_MODES)
+        betMode: 'top2',
     }
 };
+
+// Bet sizes. More numbers raises the hit rate; every extra number costs one more unit,
+// so each size loses about the same share of the stake over time (house edge 2.7%).
+// Hit rates and sizes measured on real spins and a fair wheel (Dec 2026).
+export const BET_MODES = [
+    { id: 'single', label: 'One group', detail: 'About 15 numbers, hits about 40%' },
+    { id: 'widest', label: 'Widest group', detail: 'About 17 numbers, hits about 45%' },
+    { id: 'top2', label: 'Top two groups', detail: 'About 23 numbers, hits about 63%' },
+    { id: 'top3', label: 'Top three groups', detail: 'About 28 numbers, hits about 77%' }
+];
+export const BET_MODE_IDS = BET_MODES.map(m => m.id);
 
 // Bump when DEFAULT_PARAMETERS.TOGGLES changes so saved setups move to the new defaults once
 export const TOGGLE_DEFAULTS_VERSION = 3;

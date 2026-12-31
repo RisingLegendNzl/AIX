@@ -41,6 +41,7 @@ export let useDynamicTerminalNeighbourCount = config.DEFAULT_PARAMETERS.TOGGLES.
 export let useOffsetGroups = config.DEFAULT_PARAMETERS.TOGGLES.useOffsetGroups;
 export let useOffsetOneSpinBack = config.DEFAULT_PARAMETERS.TOGGLES.useOffsetOneSpinBack;
 export let useNoWrap = config.DEFAULT_PARAMETERS.TOGGLES.useNoWrap;
+export let betMode = config.DEFAULT_PARAMETERS.TOGGLES.betMode;
 
 // Every strategy toggle name, in one place
 export const TOGGLE_KEYS = Object.keys(config.DEFAULT_PARAMETERS.TOGGLES);
@@ -51,7 +52,7 @@ export function getToggles() {
         useTrendConfirmation, useWeightedZone, useProximityBoost, usePocketDistance, useLowestPocketDistance,
         useAdvancedCalculations, useDynamicStrategy, useAdaptivePlay, useTableChangeWarnings,
         useDueForHit, useNeighbourFocus, useLessStrict, useDynamicTerminalNeighbourCount,
-        useOffsetGroups, useOffsetOneSpinBack, useNoWrap
+        useOffsetGroups, useOffsetOneSpinBack, useNoWrap, betMode
     };
 }
 
@@ -116,6 +117,7 @@ export function setToggles(toggles) {
     useOffsetGroups = toggles.useOffsetGroups ?? d.useOffsetGroups;
     useOffsetOneSpinBack = toggles.useOffsetOneSpinBack ?? d.useOffsetOneSpinBack;
     useNoWrap = toggles.useNoWrap ?? d.useNoWrap;
+    betMode = config.BET_MODE_IDS.includes(toggles.betMode) ? toggles.betMode : d.betMode;
 }
 
 export function saveState() {

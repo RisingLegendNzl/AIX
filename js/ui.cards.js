@@ -1,7 +1,7 @@
 // js/ui.cards.js
 
 // --- IMPORTS ---
-import { getHitZone, calculateTrendStats, getBoardStateStats, calculatePocketDistance, runNeighbourAnalysis as runSharedNeighbourAnalysis, getRecommendation, toggleArgs, isPlayedSignal, calculateRollingPerformance as calculateSharedRollingPerformance } from './shared-logic.js';
+import { getHitZone, calculateTrendStats, getBoardStateStats, calculatePocketDistance, runNeighbourAnalysis as runSharedNeighbourAnalysis, getRecommendation, toggleArgs, isPlayedSignal, calculateRollingPerformance as calculateSharedRollingPerformance, betWon } from './shared-logic.js';
 import * as config from './config.js';
 import * as state from './state.js';
 import * as analysis from './analysis.js';
@@ -97,6 +97,23 @@ export function updateAllTogglesUI() {
         dom.offsetOneSpinBackToggle.disabled = !state.useOffsetGroups;
     }
     if (dom.noWrapToggle) dom.noWrapToggle.checked = state.useNoWrap;
+    renderBetModes();
+}
+
+/** The bet size choices, as a radio group */
+export function renderBetModes() {
+    const group = document.getElementById('betModeGroup');
+    if (!group) return;
+    if (!group.dataset.built) {
+        group.innerHTML = config.BET_MODES.map(m => `
+            <label class="bet-mode">
+                <input type="radio" name="betMode" value="${m.id}">
+                <span class="bet-mode-label">${m.label}</span>
+                <span class="bet-mode-detail">${m.detail}</span>
+            </label>`).join('');
+        group.dataset.built = '1';
+    }
+    group.querySelectorAll('input[name="betMode"]').forEach(input => { input.checked = input.value === state.betMode; });
 }
 
 export function updateWinLossCounter() {
@@ -113,13 +130,8 @@ export function updateWinLossCounter() {
         // was recorded fall back to "had a positive score".
         const played = details && (details.signal !== undefined ? isPlayedSignal(details.signal) : details.finalScore > 0);
         if (item.recommendedGroupId && item.winningNumber !== null && played) {
-            // Win = recommended group actually hit
-            // Loss = recommended group did not hit
-            if (item.hitTypes && item.hitTypes.includes(item.recommendedGroupId)) {
-                wins++;
-            } else {
-                losses++;
-            }
+            // Win = the winning number was one of the numbers bet
+            if (betWon(item)) wins++; else losses++;
         }
     });
 
@@ -127,7 +139,7 @@ export function updateWinLossCounter() {
     if (dom.lossCount) dom.lossCount.textContent = losses;
 }
 
-export function drawRouletteWheel(resultNum, lastWinning) {
+export function drawRouletteWheel(resultNum, lastWinning, betNumbers = []) {
     if (!dom.rouletteWheelContainer) return;
 
     const rouletteWheel = config.rouletteWheel;
@@ -136,12 +148,14 @@ export function drawRouletteWheel(resultNum, lastWinning) {
     const centerX = 150;
     const centerY = 150;
     const redNumbers = [1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36];
-    const COLORS = { red: '#D3382D', black: '#121314', green: '#1F9D57', rim: '#0B281F', hub: '#10362A', line: 'rgba(238,235,221,0.35)', marker: '#F2C14E', lastWin: '#EEEBDD' };
+    const COLORS = { red: '#D3382D', black: '#121314', green: '#1F9D57', rim: '#0B281F', hub: '#10362A', line: 'rgba(238,235,221,0.35)', marker: '#F2C14E', lastWin: '#EEEBDD', bet: 'rgba(238,235,221,0.85)' };
+    const betSet = new Set(Array.isArray(betNumbers) ? betNumbers : []);
 
     const wrappedResultNum = (resultNum !== null && !isNaN(resultNum)) ? wrapBaseNumber(resultNum) : null;
     const labelParts = ['European roulette wheel'];
     if (wrappedResultNum !== null) labelParts.push(`calculated result ${wrappedResultNum} marked in gold`);
     if (lastWinning !== null && lastWinning !== undefined) labelParts.push(`last winning number ${lastWinning} marked in white`);
+    if (betNumbers?.length) labelParts.push(`${betNumbers.length} numbers to bet marked on the rim`);
 
     let svgContent = `<svg viewBox="0 0 300 300" role="img" aria-label="${labelParts.join(', ')}">`;
     svgContent += `<circle cx="${centerX}" cy="${centerY}" r="${radius + 10}" fill="${COLORS.rim}"/>`;
@@ -159,6 +173,15 @@ export function drawRouletteWheel(resultNum, lastWinning) {
         if (num !== 0) fillColor = redNumbers.includes(num) ? COLORS.red : COLORS.black;
 
         svgContent += `<path d="M ${centerX} ${centerY} L ${x1} ${y1} A ${radius} ${radius} 0 0 1 ${x2} ${y2} Z" fill="${fillColor}" stroke="${COLORS.line}" stroke-width="0.6"/>`;
+        if (betSet.has(num)) {
+            // Bet pockets: a chalk band on the rim
+            const r1 = radius + 2, r2 = radius + 9;
+            const bx1 = centerX + r1 * Math.cos(startAngle), by1 = centerY + r1 * Math.sin(startAngle);
+            const bx2 = centerX + r1 * Math.cos(endAngle), by2 = centerY + r1 * Math.sin(endAngle);
+            const bx3 = centerX + r2 * Math.cos(endAngle), by3 = centerY + r2 * Math.sin(endAngle);
+            const bx4 = centerX + r2 * Math.cos(startAngle), by4 = centerY + r2 * Math.sin(startAngle);
+            svgContent += `<path d="M ${bx1} ${by1} A ${r1} ${r1} 0 0 1 ${bx2} ${by2} L ${bx3} ${by3} A ${r2} ${r2} 0 0 0 ${bx4} ${by4} Z" fill="${COLORS.bet}"/>`;
+        }
 
         const textAngle = startAngle + anglePerSlot / 2;
         const textRadius = radius - 16;
@@ -200,6 +223,7 @@ export function updateRouletteLegend(recommendation) {
     if (!dom.rouletteLegend) return;
     let legendHtml = `<span class="legend-item"><span class="legend-dot" style="background-color: #F2C14E;"></span>Result</span>`;
     legendHtml += `<span class="legend-item"><span class="legend-dot" style="background-color: #EEEBDD;"></span>Last win</span>`;
+    legendHtml += `<span class="legend-item"><span class="legend-bar" aria-hidden="true"></span>Numbers to bet</span>`;
     dom.rouletteLegend.innerHTML = legendHtml;
 }
 
@@ -244,7 +268,11 @@ export function renderHistory() {
 
     sortedHistory.forEach(item => {
         const li = document.createElement('li');
-        const status = item.status === 'success' ? 'is-success' : item.status === 'fail' ? 'is-fail' : 'is-pending';
+        // The chip's ring shows how the bet did: won, lost, or not played (Wait / Avoid)
+        const itemPlayed = item.recommendationDetails ? isPlayedSignal(item.recommendationDetails.signal) : false;
+        const itemWon = betWon(item);
+        const status = item.status === 'pending' || itemWon === null ? (item.status === 'pending' ? 'is-pending' : 'is-skipped')
+            : !itemPlayed ? 'is-skipped' : itemWon ? 'is-success' : 'is-fail';
         li.className = `history-item ${status}`;
 
         const hasResult = item.winningNumber !== null && item.winningNumber !== undefined;
@@ -255,9 +283,16 @@ export function renderHistory() {
         const lines = [];
 
         if (item.recommendedGroupId) {
-            const wasCorrect = item.hitTypes && item.hitTypes.includes(item.recommendedGroupId);
-            const outcome = !hasResult ? '' : wasCorrect ? ' <span class="ok">hit</span>' : ' <span class="miss">missed</span>';
-            lines.push(`<p class="history-meta">Recommended ${groupLabel(item.recommendedGroupId)}${outcome}</p>`);
+            const d = item.recommendationDetails || {};
+            const groups = (d.betGroupIds && d.betGroupIds.length ? d.betGroupIds : [item.recommendedGroupId]).map(groupLabel).join(', ');
+            const size = d.betZone?.length ? ` (${d.betZone.length} numbers)` : '';
+            if (!hasResult) {
+                lines.push(`<p class="history-meta">Bet ${groups}${size}</p>`);
+            } else if (itemPlayed) {
+                lines.push(`<p class="history-meta">Bet ${groups}${size} ${itemWon ? '<span class="ok">won</span>' : '<span class="miss">lost</span>'}</p>`);
+            } else {
+                lines.push(`<p class="history-meta">Not played (${d.signal || 'Wait'}). Bet ${groups}${size} would have ${itemWon ? '<span class="ok">won</span>' : '<span class="miss">lost</span>'}</p>`);
+            }
         }
 
         if (item.hitTypes && item.hitTypes.length > 0) {
@@ -458,6 +493,9 @@ export async function updateMainRecommendationDisplay() {
 
     let recommendationHtml = '';
     const bestDetails = recommendation.bestCandidate?.details;
+    const betNumbers = bestDetails?.betZone?.length ? [...bestDetails.betZone].sort((a, b) => a - b) : [];
+    const betGroupIds = bestDetails?.betGroupIds || [];
+    const betHtml = betNumbers.length ? renderBetBlock(betNumbers, betGroupIds, bestDetails.betMode, isPlayedSignal(recommendation.signal)) : '';
 
     if (recommendation.detailedExplanation) {
         const exp = recommendation.detailedExplanation;
@@ -471,6 +509,7 @@ export async function updateMainRecommendationDisplay() {
                     <span>Based on the last ${exp.windowSize} spins</span>
                     <span class="badge" data-level="${exp.confidence}">${exp.confidence} confidence</span>
                 </p>
+                ${betHtml}
                 <div class="reco-body">
                     <ul class="reco-points">
                         ${bestDetails?.overrideReason ? `<li><strong>${bestDetails.overrideReason}</strong></li>` : ''}
@@ -492,6 +531,7 @@ export async function updateMainRecommendationDisplay() {
             <section class="reco" aria-label="Recommendation">
                 <p class="reco-signal" data-signal="${signalKey}">${signalText}</p>
                 <div class="reco-fallback">${recommendation.html}</div>
+                ${betHtml}
             </section>
         `;
     }
@@ -514,6 +554,7 @@ export async function updateMainRecommendationDisplay() {
         const baseNum = wrapBaseNumber(rawBaseNum);
         const showWrapped = rawBaseNum !== baseNum;
         const isRecommended = !!(recommendation.bestCandidate && type.id === recommendation.bestCandidate.type.id);
+        const isAlsoBet = !isRecommended && betGroupIds.includes(type.id);
 
         const terminals = config.terminalMapping?.[baseNum] || [];
         const streak = trendStats.currentStreaks[type.id] || 0;
@@ -553,9 +594,9 @@ export async function updateMainRecommendationDisplay() {
             : '';
 
         fullResultHtml += `
-            <article class="group${isRecommended ? ' is-recommended' : ''}" aria-label="${type.displayLabel}${isRecommended ? ', recommended' : ''}">
+            <article class="group${isRecommended ? ' is-recommended' : ''}${isAlsoBet ? ' is-also-bet' : ''}" aria-label="${type.displayLabel}${isRecommended ? ', recommended' : isAlsoBet ? ', also bet' : ''}">
                 <span class="pocket group-base pocket-${getRouletteNumberColor(baseNum)}" title="Base number">${baseNum}</span>
-                <p class="group-name"><span class="group-name-${type.id}">${type.displayLabel}</span>${isRecommended ? '<span class="group-flag">Recommended</span>' : ''}${wrappedIndicator}</p>
+                <p class="group-name"><span class="group-name-${type.id}">${type.displayLabel}</span>${isRecommended ? '<span class="group-flag">Recommended</span>' : ''}${isAlsoBet ? '<span class="group-flag group-flag-also">Also bet</span>' : ''}${wrappedIndicator}</p>
                 <p class="group-terminals">Terminals ${terminals.length ? terminals.map(t => `<span class="terminal-num">${t}</span>`).join(' ') : 'none'}</p>
                 <p class="group-stats">${statParts.join('')}</p>
             </article>
@@ -577,8 +618,25 @@ export async function updateMainRecommendationDisplay() {
 
     // Draw wheel with wrapped result number
     const wrappedResult = wrapBaseNumber(Math.abs(num2Val - num1Val));
-    drawRouletteWheel(wrappedResult, lastWinning);
+    drawRouletteWheel(wrappedResult, lastWinning, betNumbers);
     updateRouletteLegend(recommendation);
+}
+
+/** The numbers to bet, by size of bet, with the groups they come from */
+function renderBetBlock(numbers, groupIds, mode, played) {
+    const modeLabel = config.BET_MODES.find(m => m.id === mode)?.label || 'One group';
+    const names = groupIds.map(id => {
+        const type = config.allPredictionTypes.find(t => t.id === id);
+        return type ? `<span class="group-name-${type.id}">${type.displayLabel}</span>` : id;
+    }).join(', ');
+    return `
+        <div class="bet-block${played ? '' : ' is-not-played'}">
+            <p class="bet-head">
+                <span class="bet-title">${played ? 'Numbers to bet' : 'Numbers (not a play this spin)'}</span>
+                <span class="bet-meta">${modeLabel}: ${names}, ${numbers.length} numbers</span>
+            </p>
+            <p class="bet-numbers">${numbers.map(n => `<span class="pocket pocket-sm pocket-${getRouletteNumberColor(n)}">${n}</span>`).join('')}</p>
+        </div>`;
 }
 
 function createSlider(containerId, label, paramObj, paramName) {

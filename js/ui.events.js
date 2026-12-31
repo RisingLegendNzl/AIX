@@ -436,6 +436,18 @@ export function attachMainActionListeners() {
 }
 
 export function attachToggleListeners() {
+    // Bet size: replays history so the record and tally show this size on the same spins
+    document.getElementById('betModeGroup')?.addEventListener('change', (e) => {
+        if (e.target?.name !== 'betMode') return;
+        const toggles = state.getToggles();
+        toggles.betMode = e.target.value;
+        state.setToggles(toggles);
+        state.saveState();
+        analysis.handleStrategyChange();
+        updateWinLossCounter();
+        updateMainRecommendationDisplay();
+    });
+
     const toggles = {
         trendConfirmationToggle: 'useTrendConfirmation', weightedZoneToggle: 'useWeightedZone',
         proximityBoostToggle: 'useProximityBoost', pocketDistanceToggle: 'usePocketDistance',

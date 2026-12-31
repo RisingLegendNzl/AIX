@@ -132,6 +132,7 @@ export function evaluateCalculationStatus(historyItem, winningNumber, useDynamic
 
     historyItem.status = historyItem.hitTypes.length > 0 ? 'success' : 'fail';
     historyItem.pocketDistance = minPocketDistance !== Infinity ? minPocketDistance : null;
+    historyItem.betWon = betWon(historyItem);
 
     if (historyItem.recommendedGroupId && historyItem.hitTypes.includes(historyItem.recommendedGroupId)) {
         historyItem.recommendedGroupPocketDistance = historyItem.pocketDistance;
@@ -700,8 +701,29 @@ export function toggleArgs(t) {
         useDueForHitBool: !!t.useDueForHit,
         useOffsetOneSpinBackBool: !!(t.useOffsetGroups && t.useOffsetOneSpinBack),
         useNoWrapBool: !!t.useNoWrap,
-        useDynamicTerminalNeighbourCount: !!t.useDynamicTerminalNeighbourCount
+        useDynamicTerminalNeighbourCount: !!t.useDynamicTerminalNeighbourCount,
+        betMode: t.betMode || 'single'
     };
+}
+
+/**
+ * Numbers covered by a bet on several groups: their zones combined, each number once.
+ * @param {Array} groups - Candidates with details.hitZone
+ */
+export function combineZones(groups) {
+    return [...new Set(groups.flatMap(c => c.details?.hitZone || []))];
+}
+
+/**
+ * Whether a resolved calculation's bet won: the winning number is one of the numbers bet.
+ * Older entries without a recorded bet fall back to "the recommended group hit".
+ * @returns {boolean|null} null when there was no recommendation or no result yet
+ */
+export function betWon(item) {
+    if (!item?.recommendedGroupId || item.winningNumber === null || item.winningNumber === undefined) return null;
+    const zone = item.recommendationDetails?.betZone;
+    if (Array.isArray(zone) && zone.length > 0) return zone.includes(item.winningNumber);
+    return (item.hitTypes || []).includes(item.recommendedGroupId);
 }
 
 /** True when a recommendation was an actual bet (Play or Strong Play) */
@@ -723,6 +745,7 @@ export function getRecommendation(context) {
         useDueForHitBool = false,
         useOffsetOneSpinBackBool = false,
         useNoWrapBool = false,
+        betMode = 'single',
         sectorContextProvider = null,
         numberContextProvider = null,
         current_STRATEGY_CONFIG,
@@ -984,7 +1007,12 @@ export function getRecommendation(context) {
         };
     }
 
-    let bestCandidate = eligible[0];
+    // "Widest group" bets the group covering the most numbers among those with a positive
+    // score (the higher score breaks ties)
+    const widestPool = eligible.filter(c => c.score > 0);
+    let bestCandidate = betMode === 'widest'
+        ? [...(widestPool.length ? widestPool : eligible)].sort((a, b) => (b.details.hitZone?.length || 0) - (a.details.hitZone?.length || 0) || b.score - a.score)[0]
+        : eligible[0];
     let overrideReason = null;
     const recentStats = getRecentGroupHitRates(currentHistoryForTrend, current_STRATEGY_CONFIG.DYNAMIC_STRATEGY_WINDOW || 10);
 
@@ -1037,6 +1065,15 @@ export function getRecommendation(context) {
         bestCandidate.details.overrideReason = overrideReason;
     }
 
+    // The bet: the recommended group, plus the next best groups by score for "top two" and
+    // "top three". These numbers are what's shown, recorded and judged.
+    const extraGroups = betMode === 'top2' ? 1 : betMode === 'top3' ? 2 : 0;
+    const companions = eligible.filter(c => c !== bestCandidate).slice(0, extraGroups);
+    const betGroups = [bestCandidate, ...companions];
+    bestCandidate.details.betMode = betMode;
+    bestCandidate.details.betGroupIds = betGroups.map(c => c.type.id);
+    bestCandidate.details.betZone = combineZones(betGroups);
+
     if (bestCandidate.score <= 0) {
         return { 
             html: '<span class="text-gray-500">Wait for Signal</span><br><span class="text-xs">No strong context based on current data.</span>', 
@@ -1068,7 +1105,7 @@ export function getRecommendation(context) {
         if (rollingPerformance.currentLossStreak >= current_STRATEGY_CONFIG.WARNING_LOSS_STREAK_THRESHOLD ||
             rollingPerformance.winRate < current_STRATEGY_CONFIG.WARNING_ROLLING_WIN_RATE_THRESHOLD) {
             signal = "Avoid Play";
-            reason = `(Table Change Warning: ${rollingPerformance.currentLossStreak} recent losses, ${rollingPerformance.winRate.toFixed(0)}% win rate)`;
+            reason = `(Table Change Warning: main group missed the last ${rollingPerformance.currentLossStreak}, hit ${rollingPerformance.winRate.toFixed(0)}% of the last ${rollingPerformance.plays})`;
             
             return { 
                 html: `<span class="text-red-500 font-bold">${signal}</span><br><span class="text-xs text-red-400">${reason}</span>`,
@@ -1236,8 +1273,8 @@ export function simulateHistory(spins, opts) {
 
 /**
  * Win/loss record of a history: only spins where the app said Play or Strong Play.
- * Stake is one unit on every number in the recommended hit zone; a straight-up win
- * returns 36 units (35 + the stake) on the winning number.
+ * Stake is one unit on every number bet (the bet's numbers, or the recommended group's
+ * zone for older entries); a straight-up win returns 36 units (35 + the stake).
  */
 export function scoreHistory(history) {
     let wins = 0, losses = 0, net = 0, staked = 0;
@@ -1246,7 +1283,7 @@ export function scoreHistory(history) {
         const d = item.recommendationDetails;
         const played = d && (d.signal !== undefined ? isPlayedSignal(d.signal) : d.finalScore > 0);
         if (!played) continue;
-        const zone = d.hitZone || [];
+        const zone = d.betZone || d.hitZone || [];
         staked += zone.length;
         // Judge by the numbers actually bet on (the zone shown when the call was made)
         const won = zone.length > 0

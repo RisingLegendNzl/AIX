@@ -605,6 +605,51 @@ body.has-docked-result { padding-bottom: 96px; }
     border-radius: 4px;
     padding: 1px 6px;
 }
+
+.group.is-also-bet { border-color: rgba(238, 235, 221, 0.55); }
+.group-flag-also { background: transparent; color: var(--chalk); border: 1px solid var(--line-strong); }
+
+/* Numbers to bet */
+.bet-block {
+    grid-column: 1 / -1;
+    display: grid;
+    gap: 8px;
+    margin-top: 4px;
+    padding: 12px 14px;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--r-control);
+    background: var(--felt-sunk);
+}
+.bet-block.is-not-played { opacity: 0.6; border-style: dashed; }
+.bet-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; align-items: baseline; }
+.bet-title { font-weight: 600; }
+.bet-meta { font-size: 13px; color: var(--chalk-dim); }
+.bet-numbers { display: flex; flex-wrap: wrap; gap: 6px; }
+.bet-numbers .pocket-sm { min-width: 30px; justify-content: center; }
+.legend-bar { display: inline-block; width: 14px; height: 5px; border-radius: 2px; background: rgba(238, 235, 221, 0.85); margin-right: 6px; vertical-align: middle; }
+
+/* Bet size choices */
+.bet-size { margin-bottom: var(--gap); }
+.bet-modes { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
+.bet-mode {
+    position: relative;
+    display: grid;
+    gap: 2px;
+    padding: 12px 14px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-control);
+    cursor: pointer;
+    transition: border-color 150ms, background-color 150ms;
+}
+.bet-mode:hover { border-color: var(--line-strong); }
+.bet-mode input { position: absolute; opacity: 0; pointer-events: none; }
+.bet-mode-label { font-weight: 600; }
+.bet-mode-detail { font-size: 13px; color: var(--chalk-dim); }
+.bet-mode:has(input:checked) { border-color: var(--chalk); background: rgba(238, 235, 221, 0.08); }
+.bet-mode:has(input:checked) .bet-mode-label::after { content: " ✓"; }
+.bet-mode:has(input:focus-visible) { outline: 2px solid var(--chalk); outline-offset: 2px; }
+.history-item.is-skipped .pocket { outline: 2px dashed rgba(238, 235, 221, 0.35); outline-offset: 2px; }
+
 .group-terminals { font-size: 13px; color: var(--chalk-dim); }
 .group-terminals .terminal-num { font-family: var(--font-num); font-weight: 700; font-size: 16px; color: var(--chalk); }
 .group-stats { font-size: 13px; color: var(--chalk-dim); display: flex; gap: 12px; flex-wrap: wrap; }
@@ -924,6 +969,7 @@ body.has-docked-result { padding-bottom: 96px; }
 @media (max-width: 860px) {
     .desk-columns, .desk-columns-3, .parameters { grid-template-columns: minmax(0, 1fr); }
     .terminal-top { grid-template-columns: minmax(0, 1fr); }
+    .bet-modes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .wheel-svg { max-width: 240px; }
 }
 
@@ -936,6 +982,7 @@ body.has-docked-result { padding-bottom: 96px; }
     .entry-pair { gap: 8px; }
     .swap-btn { width: 40px; height: 40px; }
     .result-entry-row { grid-template-columns: minmax(0, 1fr); }
+    .bet-modes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .result-entry.is-docked { grid-template-columns: minmax(0, 1fr); padding: 10px 12px; }
     .result-entry.is-docked .well-label { display: none; }
     .result-entry.is-docked .result-entry-row { grid-template-columns: minmax(0, 1fr) auto; gap: 10px; }
