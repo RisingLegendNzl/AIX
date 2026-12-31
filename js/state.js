@@ -55,6 +55,31 @@ export function getToggles() {
     };
 }
 
+/**
+ * Id for a new history item. Ids order the history (oldest to newest) everywhere, so a new
+ * item must always sort after every existing one, including replayed items whose ids were
+ * made from the clock plus their position.
+ */
+export function nextHistoryId(items = history) {
+    let maxId = 0;
+    for (const item of items) if (item.id > maxId) maxId = item.id;
+    return Math.max(Date.now(), maxId + 1);
+}
+
+/**
+ * The full run of spins behind the resolved history, oldest first: the first calculation's
+ * two input numbers followed by every result. Replaying this gives back every calculation.
+ */
+export function spinSequence(items = history) {
+    const resolved = items
+        .filter(item => item.winningNumber !== null && item.winningNumber !== undefined && item.status !== 'pending')
+        .sort((a, b) => a.id - b.id);
+    if (resolved.length === 0) return [];
+    const first = resolved[0];
+    const seeds = [first.num1, first.num2].filter(n => Number.isInteger(n));
+    return [...(seeds.length === 2 ? seeds : []), ...resolved.map(item => item.winningNumber)];
+}
+
 // --- State Modifying Functions ---
 export function setHistory(newHistory) { history = newHistory; }
 export function setConfirmedWinsLog(newLog) { confirmedWinsLog = newLog; }

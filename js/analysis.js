@@ -320,7 +320,9 @@ export async function handleStrategyChange() {
         }
     }
 
-    const currentWinningNumbers = state.history.filter(item => item.winningNumber !== null).map(item => item.winningNumber);
+    // Every spin, including the two numbers the first calculation started from, so a replay
+    // rebuilds the same calculations instead of losing the oldest two each time
+    const currentWinningNumbers = state.spinSequence();
 
     // CRITICAL: Ensure activePredictionTypes reflects current useAdvancedCalculations setting before simulation
     updateActivePredictionTypes();
@@ -334,7 +336,8 @@ export async function handleStrategyChange() {
     }
     
     if (currentLivePendingItem) {
-        const newPendingCopy = { ...currentLivePendingItem };
+        // A fresh id that sorts after the replayed spins, so its result lands in the right place
+        const newPendingCopy = { ...currentLivePendingItem, id: state.nextHistoryId(simulatedHistory), recommendedGroupId: null, recommendationDetails: null };
         simulatedHistory.push(newPendingCopy);
         state.setCurrentPendingCalculationId(newPendingCopy.id);
         console.log(`handleStrategyChange: Re-added preserved pending item ID: ${newPendingCopy.id}`);

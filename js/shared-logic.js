@@ -90,7 +90,13 @@ export function getHitZone(baseNumber, terminals, winningNumber, useDynamicTermi
     return Array.from(hitZone);
 }
 
-export function evaluateCalculationStatus(historyItem, winningNumber, useDynamicTerminalNeighbourCountBool, activePredictionTypes, terminalMapping, rouletteWheel) {
+/**
+ * Resolves a calculation against the winning number.
+ * Each group is judged on the numbers it showed before the spin: its zone is built from
+ * the previous spin (previousWinningNumber), exactly as the recommendation built it, so
+ * a rule like the dynamic neighbour count can never widen a zone after the result is known.
+ */
+export function evaluateCalculationStatus(historyItem, winningNumber, useDynamicTerminalNeighbourCountBool, activePredictionTypes, terminalMapping, rouletteWheel, previousWinningNumber = null) {
     historyItem.winningNumber = winningNumber;
     historyItem.hitTypes = [];
     historyItem.typeSuccessStatus = {};
@@ -108,7 +114,7 @@ export function evaluateCalculationStatus(historyItem, winningNumber, useDynamic
         }
 
         const terminals = terminalMapping?.[baseNum] || [];
-        const hitZone = getHitZone(baseNum, terminals, winningNumber, useDynamicTerminalNeighbourCountBool, terminalMapping, rouletteWheel);
+        const hitZone = getHitZone(baseNum, terminals, previousWinningNumber, useDynamicTerminalNeighbourCountBool, terminalMapping, rouletteWheel);
 
         if (hitZone.includes(winningNumber)) {
             historyItem.hitTypes.push(type.id);
@@ -134,8 +140,15 @@ export function evaluateCalculationStatus(historyItem, winningNumber, useDynamic
     }
 }
 
+/** Spins with a result, oldest first. Open (pending) calculations never count towards statistics. */
+function resolvedHistory(history) {
+    return history
+        .filter(item => item.status !== 'pending' && item.winningNumber !== null && item.winningNumber !== undefined)
+        .sort((a, b) => a.id - b.id);
+}
+
 export function calculateTrendStats(currentHistory, current_STRATEGY_CONFIG, activeTypesArr, allPredictionTypes, terminalMapping, rouletteWheel) {
-    const sortedHistory = [...currentHistory].sort((a, b) => a.id - b.id);
+    const sortedHistory = resolvedHistory(currentHistory);
     const streakData = {};
     const currentStreaks = {};
     const totalOccurrences = {};
@@ -183,11 +196,12 @@ export function calculateTrendStats(currentHistory, current_STRATEGY_CONFIG, act
     return { averages, currentStreaks, lastSuccessState, streakData };
 }
 
-export function getBoardStateStats(simulatedHistory, current_STRATEGY_CONFIG, activePredictionTypes, allPredictionTypes, terminalMapping, rouletteWheel) {
+export function getBoardStateStats(currentHistory, current_STRATEGY_CONFIG, activePredictionTypes, allPredictionTypes, terminalMapping, rouletteWheel) {
     const stats = {};
     activePredictionTypes.forEach(type => {
         stats[type.id] = { success: 0, total: 0 };
     });
+    const simulatedHistory = resolvedHistory(currentHistory);
     simulatedHistory.forEach((item, i) => {
         const weight = Math.pow(current_STRATEGY_CONFIG.decayFactor, simulatedHistory.length - 1 - i);
         activePredictionTypes.forEach(type => {
@@ -206,9 +220,10 @@ export function getBoardStateStats(simulatedHistory, current_STRATEGY_CONFIG, ac
     return stats;
 }
 
-export function runNeighbourAnalysis(simulatedHistory, current_STRATEGY_CONFIG, useDynamicTerminalNeighbourCountBool, allPredictionTypes, terminalMapping, rouletteWheel) {
+export function runNeighbourAnalysis(currentHistory, current_STRATEGY_CONFIG, useDynamicTerminalNeighbourCountBool, allPredictionTypes, terminalMapping, rouletteWheel) {
     const analysis = {};
     for (let i = 0; i <= 36; i++) analysis[i] = { success: 0 };
+    const simulatedHistory = resolvedHistory(currentHistory);
     simulatedHistory.forEach((item, i) => {
         if (item.status !== 'success') return;
         const weight = Math.pow(current_STRATEGY_CONFIG.decayFactor, simulatedHistory.length - 1 - i);
@@ -220,7 +235,9 @@ export function runNeighbourAnalysis(simulatedHistory, current_STRATEGY_CONFIG, 
             const baseNum = wrapBaseNumber(rawBaseNum);
 
             const terminals = terminalMapping[baseNum] || [];
-            const hitZone = getHitZone(baseNum, terminals, item.winningNumber, useDynamicTerminalNeighbourCountBool, terminalMapping, rouletteWheel);
+            // The zone as shown before this spin (built from the spin before it)
+            const previousWin = i > 0 ? simulatedHistory[i - 1].winningNumber : null;
+            const hitZone = getHitZone(baseNum, terminals, previousWin, useDynamicTerminalNeighbourCountBool, terminalMapping, rouletteWheel);
             
             hitZone.forEach(num => {
                 if (analysis[num]) analysis[num].success += weight;
@@ -1059,7 +1076,8 @@ export function getRecommendation(context) {
                 details: bestCandidate.details, 
                 signal, 
                 reason,
-                detailedExplanation
+                detailedExplanation,
+                allCandidates: candidates
             };
         }
     }
@@ -1195,7 +1213,8 @@ export function simulateHistory(spins, opts) {
             recommendationDetails: details
         };
 
-        evaluateCalculationStatus(item, winningNumber, flags.useDynamicTerminalNeighbourCount, activePredictionTypes, terminalMapping, rouletteWheel);
+        evaluateCalculationStatus(item, winningNumber, flags.useDynamicTerminalNeighbourCount, activePredictionTypes, terminalMapping, rouletteWheel,
+            winsLog.length > 0 ? winsLog[winsLog.length - 1] : null);
 
         if (item.recommendedGroupId && details?.primaryDrivingFactor && details.finalScore > 0 && details.signal !== 'Avoid Play') {
             const primaryFactor = details.primaryDrivingFactor;

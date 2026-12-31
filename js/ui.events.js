@@ -66,17 +66,14 @@ export function handleNewCalculation(isAutoCall = false) {
     );
 
     if (existingPendingItem) {
-        console.warn(`handleNewCalculation: An unresolved pending calculation (ID: ${existingPendingItem.id}) already exists. Not creating a new one.`);
-        if (isAutoCall !== true) {
-            alert("There's already a pending calculation. Please submit the winning number for that one first, or clear history.");
-        }
-        updateMainRecommendationDisplay();
+        // Still waiting for its result: point it at the numbers now in the boxes
+        retargetPendingCalculation(existingPendingItem, num1Val, num2Val);
         return;
     }
 
 
     const newHistoryItem = {
-        id: Date.now(),
+        id: state.nextHistoryId(),
         num1: num1Val,
         num2: num2Val,
         difference: Math.abs(num2Val - num1Val),
@@ -96,6 +93,41 @@ export function handleNewCalculation(isAutoCall = false) {
     renderHistory();
     updateMainRecommendationDisplay();
     state.saveState();
+}
+
+/**
+ * Moves an open calculation (no result yet) to new input numbers and recomputes its
+ * recommendation, so the group on screen is always the one that gets recorded and judged.
+ */
+function retargetPendingCalculation(item, num1Val, num2Val) {
+    if (item.num1 !== num1Val || item.num2 !== num2Val) {
+        item.num1 = num1Val;
+        item.num2 = num2Val;
+        item.difference = Math.abs(num2Val - num1Val);
+        item.recommendedGroupId = null;
+        item.recommendationDetails = null;
+        analysis.runAllAnalyses();
+        renderHistory();
+        state.saveState();
+    }
+    updateMainRecommendationDisplay();
+}
+
+/** Typing in the number boxes: keep any open calculation in step with them */
+function handleInputsEdited() {
+    const num1Val = parseInt(dom.number1.value, 10);
+    const num2Val = parseInt(dom.number2.value, 10);
+    const lastWinning = state.confirmedWinsLog.length > 0 ? state.confirmedWinsLog[state.confirmedWinsLog.length - 1] : null;
+    const wrappedResult = (!isNaN(num1Val) && !isNaN(num2Val)) ? wrapBaseNumber(Math.abs(num2Val - num1Val)) : null;
+    drawRouletteWheel(wrappedResult, lastWinning);
+
+    const valid = n => Number.isInteger(n) && n >= 0 && n <= 36;
+    const pending = state.history.find(item => item.status === 'pending' && item.winningNumber === null);
+    if (pending && valid(num1Val) && valid(num2Val)) {
+        retargetPendingCalculation(pending, num1Val, num2Val);
+    } else {
+        updateMainRecommendationDisplay();
+    }
 }
 
 /**
@@ -135,7 +167,7 @@ export async function handleSubmitResult(isAutoCall = false) {
         if (!isNaN(num1Val) && !isNaN(num2Val)) {
             console.log("handleSubmitResult: No pending calculation, but valid inputs exist. Creating one automatically.");
             const newHistoryItem = {
-                id: Date.now(),
+                id: state.nextHistoryId(),
                 num1: num1Val,
                 num2: num2Val,
                 difference: Math.abs(num2Val - num1Val),
@@ -182,7 +214,9 @@ export async function handleSubmitResult(isAutoCall = false) {
         };
     }
 
-    evaluateCalculationStatus(lastPendingForSubmission, winningNumber, state.useDynamicTerminalNeighbourCount, state.activePredictionTypes, config.terminalMapping, config.rouletteWheel);
+    // Judge on the numbers shown before the spin: zones were built from the previous result
+    const previousWinningNumber = state.confirmedWinsLog.length > 0 ? state.confirmedWinsLog[state.confirmedWinsLog.length - 1] : null;
+    evaluateCalculationStatus(lastPendingForSubmission, winningNumber, state.useDynamicTerminalNeighbourCount, state.activePredictionTypes, config.terminalMapping, config.rouletteWheel, previousWinningNumber);
     console.log(`handleSubmitResult: Item ID ${lastPendingForSubmission.id} resolved to status: ${lastPendingForSubmission.status}`);
 
 
@@ -340,24 +374,8 @@ export async function loadApiHistoryIntoApp(spins, tableName) {
 }
 
 export function attachMainActionListeners() {
-    dom.number1.addEventListener('input', () => {
-        const num1Val = parseInt(dom.number1.value, 10);
-        const num2Val = parseInt(dom.number2.value, 10);
-        const lastWinning = state.confirmedWinsLog.length > 0 ? state.confirmedWinsLog[state.confirmedWinsLog.length - 1] : null;
-        // FIX: Use wrapped result number
-        const wrappedResult = (!isNaN(num1Val) && !isNaN(num2Val)) ? wrapBaseNumber(Math.abs(num2Val - num1Val)) : null;
-        drawRouletteWheel(wrappedResult, lastWinning);
-        updateMainRecommendationDisplay();
-    });
-    dom.number2.addEventListener('input', () => {
-        const num1Val = parseInt(dom.number1.value, 10);
-        const num2Val = parseInt(dom.number2.value, 10);
-        const lastWinning = state.confirmedWinsLog.length > 0 ? state.confirmedWinsLog[state.confirmedWinsLog.length - 1] : null;
-        // FIX: Use wrapped result number
-        const wrappedResult = (!isNaN(num1Val) && !isNaN(num2Val)) ? wrapBaseNumber(Math.abs(num2Val - num1Val)) : null;
-        drawRouletteWheel(wrappedResult, lastWinning);
-        updateMainRecommendationDisplay();
-    });
+    dom.number1.addEventListener('input', handleInputsEdited);
+    dom.number2.addEventListener('input', handleInputsEdited);
 
     document.getElementById('calculateButton').addEventListener('click', () => handleNewCalculation());
     dom.submitResultButton.addEventListener('click', () => handleSubmitResult());
@@ -374,13 +392,7 @@ export function attachMainActionListeners() {
         const temp = dom.number1.value;
         dom.number1.value = dom.number2.value;
         dom.number2.value = temp;
-        const num1Val = parseInt(dom.number1.value, 10);
-        const num2Val = parseInt(dom.number2.value, 10);
-        const lastWinning = state.confirmedWinsLog.length > 0 ? state.confirmedWinsLog[state.confirmedWinsLog.length - 1] : null;
-        // FIX: Use wrapped result number
-        const wrappedResult = (!isNaN(num1Val) && !isNaN(num2Val)) ? wrapBaseNumber(Math.abs(num2Val - num1Val)) : null;
-        drawRouletteWheel(wrappedResult, lastWinning);
-        updateMainRecommendationDisplay();
+        handleInputsEdited();
     });
     document.getElementById('clearHistoryButton').addEventListener('click', () => {
         if (confirm('Are you sure you want to clear all history?')) {
