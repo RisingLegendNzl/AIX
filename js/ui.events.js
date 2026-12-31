@@ -232,6 +232,8 @@ export async function handleSubmitResult(isAutoCall = false) {
     state.setConfirmedWinsLog(newLog);
     console.log("handleSubmitResult: confirmedWinsLog updated.");
 
+    if (isAutoCall !== true) apiContext.noteTypedResult(winningNumber);
+
     // IMPORTANT: Also update apiContext spin history for consistency
     if (apiContext.getContextSpins().length > 0 || apiContext.getContextId() !== null) {
         const contextSpins = apiContext.getContextSpins();

@@ -231,9 +231,7 @@ function runSimulationOnHistory(spinsToProcess) {
 export async function runAllAnalyses(winningNumber = null) {
     console.log(`ANALYSIS: runAllAnalyses started. Passed winningNumber: ${winningNumber}`);
     
-    for (const factorName in state.adaptiveFactorInfluences) {
-        state.adaptiveFactorInfluences[factorName] = Math.max(config.ADAPTIVE_LEARNING_RATES.MIN_INFLUENCE, state.adaptiveFactorInfluences[factorName] * config.ADAPTIVE_LEARNING_RATES.FORGET_FACTOR);
-    }
+    // Learned weights fade once per recorded spin (in handleSubmitResult), not on every refresh or redraw
     state.saveState();
 
     const trendStats = calculateTrendStats(state.history, config.STRATEGY_CONFIG, state.activePredictionTypes, config.allPredictionTypes, config.terminalMapping, config.rouletteWheel);
@@ -303,10 +301,6 @@ export function updateActivePredictionTypes() {
 
 export async function handleStrategyChange() {
     console.log("handleStrategyChange: Function started.");
-    
-    for (const factorName in state.adaptiveFactorInfluences) {
-        state.adaptiveFactorInfluences[factorName] = Math.max(config.ADAPTIVE_LEARNING_RATES.MIN_INFLUENCE, state.adaptiveFactorInfluences[factorName] * config.ADAPTIVE_LEARNING_RATES.FORGET_FACTOR);
-    }
     state.saveState();
 
     let currentLivePendingItem = null;

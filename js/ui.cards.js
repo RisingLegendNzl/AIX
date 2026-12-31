@@ -116,27 +116,33 @@ export function renderBetModes() {
     group.querySelectorAll('input[name="betMode"]').forEach(input => { input.checked = input.value === state.betMode; });
 }
 
+/**
+ * The record above the history: every spin with a result adds to exactly one of won, lost
+ * or not played (Wait and Avoid Play), and the hit rate is won out of won plus lost.
+ */
 export function updateWinLossCounter() {
     let wins = 0;
     let losses = 0;
+    let notPlayed = 0;
 
     state.history.forEach(item => {
-        // Only count items where:
-        // 1. A recommendation was made (recommendedGroupId exists)
-        // 2. The result is known (winningNumber is set)
-        // 3. The recommendation had a positive signal (finalScore > 0)
+        if (item.winningNumber === null || item.winningNumber === undefined) return;
         const details = item.recommendationDetails;
         // Count only spins the app said to play. Older entries saved before the signal
         // was recorded fall back to "had a positive score".
         const played = details && (details.signal !== undefined ? isPlayedSignal(details.signal) : details.finalScore > 0);
-        if (item.recommendedGroupId && item.winningNumber !== null && played) {
+        if (item.recommendedGroupId && played) {
             // Win = the winning number was one of the numbers bet
             if (betWon(item)) wins++; else losses++;
+        } else {
+            notPlayed++;
         }
     });
 
     if (dom.winCount) dom.winCount.textContent = wins;
     if (dom.lossCount) dom.lossCount.textContent = losses;
+    if (dom.notPlayedCount) dom.notPlayedCount.textContent = notPlayed;
+    if (dom.recordHitRate) dom.recordHitRate.textContent = wins + losses > 0 ? `${Math.round(wins / (wins + losses) * 100)}%` : '–';
 }
 
 export function drawRouletteWheel(resultNum, lastWinning, betNumbers = []) {

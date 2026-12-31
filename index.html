@@ -87,16 +87,18 @@
                     <p class="tally" aria-label="Recommendation record">
                         <span class="tally-win"><span id="winCount">0</span> won</span>
                         <span class="tally-loss"><span id="lossCount">0</span> lost</span>
+                        <span class="tally-rate"><span id="recordHitRate">–</span> hit rate</span>
+                        <span class="tally-skip"><span id="notPlayedCount">0</span> not played</span>
                     </p>
                     <div class="popover-anchor">
                         <button id="historyInfoToggle" class="btn btn-quiet btn-small" type="button" aria-controls="historyInfoDropdown">Key</button>
                         <div id="historyInfoDropdown" class="popover hidden">
                             <p class="popover-title">Reading the history</p>
                             <ul>
-                                <li>The chip on the left is the winning number. Green outline: at least one active group hit. Coral outline: none hit.</li>
-                                <li><strong>Recommended</strong> shows the group the app suggested, and whether it hit.</li>
+                                <li>The chip on the left is the winning number. Green outline: the bet won. Coral outline: it lost. Dashed outline: not played.</li>
+                                <li><strong>Bet</strong> shows the groups and how many numbers the app suggested.</li>
                                 <li><strong>Hit</strong> lists every group whose zone caught the number.</li>
-                                <li>Only spins with a positive play signal count toward won and lost.</li>
+                                <li>Won and lost count spins where the app said Play or Strong Play. Wait and Avoid Play spins count as not played.</li>
                             </ul>
                         </div>
                     </div>

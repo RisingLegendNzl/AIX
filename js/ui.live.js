@@ -4,7 +4,7 @@ import * as evo from './api/evolutionApi.js';
 import { apiContext } from './api/apiContextManager.js';
 import { dom, updateApiLiveButtonState, updateHistoricalDataIndicator, getRouletteNumberColor } from './ui.helpers.js';
 import { handleSubmitResult, handleNewCalculation, loadApiHistoryIntoApp } from './ui.events.js';
-import { renderHistory } from './ui.cards.js';
+import { renderHistory, updateMainRecommendationDisplay } from './ui.cards.js';
 import * as state from './state.js';
 
 
@@ -198,12 +198,18 @@ function renderPollInfo() {
         dom.apiPollInfo.textContent = '';
         return;
     }
-    const ms = evo.recommendedPollMs(apiContext.getMeta()?.plan);
-    const pace = `Live mode checks every ${evo.formatInterval(ms)}`;
-    const reason = ms > 60000
-        ? ' to stay inside your monthly requests. Rounds in between are filled in from history.'
-        : ' to stay inside your monthly requests.';
-    dom.apiPollInfo.textContent = pace + reason;
+    const plan = apiContext.getMeta()?.plan;
+    const pace = `Live mode checks every ${evo.formatInterval(evo.livePollMs(plan))}`;
+    const runway = evo.liveRunwayMs(plan);
+    if (runway !== null) {
+        const { remaining, resetAt } = evo.quota;
+        dom.apiPollInfo.textContent = `${pace} and uses about 2 requests each time. ` +
+            `Your ${formatCount(remaining)} requests would last about ${evo.formatInterval(runway)}` +
+            (resetAt ? `, and more arrive on ${resetAt.toLocaleDateString()}.` : '.') +
+            ' Typing results yourself uses none; Refill numbers and refreshing the page use 2.';
+    } else {
+        dom.apiPollInfo.textContent = `${pace}, inside your monthly requests.`;
+    }
 }
 
 function renderLivePill(state, detail = '') {
@@ -315,7 +321,7 @@ function selectTable(tableId) {
     if (focusTarget) focusTarget.focus();
 
     if (wasLive) logEvent('info', `Switched to ${tableName(tableId)}; live mode stopped`);
-    primeFromTable();
+    primeFromTable({ newTable: true });
 }
 
 /**
@@ -331,13 +337,30 @@ function discardPendingCalculation() {
 }
 
 /**
- * Fills "Number to subtract" and "Subtract from" with the table's two latest spins
- * (older one first), clears "Winning number" for the spin still to come, and starts
- * a calculation for it. Live mode then continues from the newest round.
- * @param {Object} [options]
- * @param {boolean} [options.quiet=false] - Skip the status line (used on page load)
+ * Starts from one known spin when the one before it isn't known: it becomes "Subtract from",
+ * and the next spin completes the pair.
  */
-async function primeFromTable({ quiet = false } = {}) {
+function startFromSingleSpin(number) {
+    discardPendingCalculation();
+    apiContext.replaceContextSpins([number]);
+    dom.number1.value = '';
+    dom.number2.value = number;
+    dom.winningNumberInput.value = '';
+    updateMainRecommendationDisplay();
+    renderHistory();
+    state.saveState();
+}
+
+/**
+ * Brings the app up to date with the selected table. Spins that landed since the app's last
+ * result are recorded first, so the open calculation gets its result and the record moves.
+ * Then "Number to subtract" and "Subtract from" hold the table's two latest spins (older one
+ * first) and "Winning number" is clear for the next one. Live mode continues from there.
+ * @param {Object} [options]
+ * @param {boolean} [options.quiet=false] - Skip the first status line (used on page load)
+ * @param {boolean} [options.newTable=false] - Just switched table, so there is nothing to catch up on
+ */
+async function primeFromTable({ quiet = false, newTable = false } = {}) {
     const table = selectedTable();
     if (!table) return;
     const button = dom.apiRefreshButton;
@@ -356,33 +379,52 @@ async function primeFromTable({ quiet = false } = {}) {
         const entry = live.tables.find(t => t.table_id === table);
         if (entry) { liveByTable[table] = entry; lastTickAt = Date.now(); }
 
-        const rounds = page ? page.items.filter(evo.isRound) : [];
-        const latest = entry?.latest;
-        if (latest && evo.isRound(latest) && !rounds.some(r => r.round_id === latest.round_id)) {
-            rounds.unshift(latest);
-        }
+        const rounds = evo.newestUnbrokenRounds(page ? page.items : [], entry?.latest);
         const spins = rounds.map(r => r.number);
 
         renderTableBoard();
         renderPlanSummary();
 
-        if (spins.length < 2) {
+        if (spins.length === 0) {
             setStatus(`${tableName(table)} has not spun enough yet to fill the numbers.`, 'warning');
             return;
         }
+        const appSpins = newTable ? [] : state.recentSpinRun();
+        if (!page && appSpins.length) {
+            setStatus(`Could not read the last spins at ${tableName(table)}, so your numbers are unchanged. Press Refill numbers to try again.`, 'warning');
+            return;
+        }
+        if (spins.length === 1) {
+            startFromSingleSpin(spins[0]);
+            apiContext.markLatestRound(rounds[0]);
+            setStatus(`${tableName(table)}: only the newest spin (${spins[0]}) is known right now. Press Refill numbers after the next one.`, 'warning');
+            return;
+        }
 
-        // Newest spin is what the next result is subtracted from
-        discardPendingCalculation();
-        apiContext.replaceContextSpins(spins);
-        apiContext.markLatestRound(rounds[0]);
-        dom.number1.value = spins[1];
-        dom.number2.value = spins[0];
+        const place = appSpins.length ? evo.alignSpins(spins, appSpins) : null;
+        const missed = place ? rounds.slice(0, place.behind).reverse() : [];
+        const typedAhead = place ? appSpins.slice(0, place.ahead).reverse() : [];
+        apiContext.markLatestRound(rounds[0], typedAhead);
+
+        if (place) {
+            // Same run of spins: keep the open calculation and give it the results that landed
+            dom.number1.value = appSpins[1];
+            dom.number2.value = appSpins[0];
+            for (const round of missed) await processRound(round, { flash: false });
+        } else {
+            discardPendingCalculation();
+            dom.number1.value = spins[1];
+            dom.number2.value = spins[0];
+        }
+        apiContext.replaceContextSpins([...typedAhead].reverse().concat(spins));
         dom.winningNumberInput.value = '';
         handleNewCalculation(true);
         renderHistory();
         state.saveState();
 
-        setStatus(`${tableName(table)}: ${spins[1]} then ${spins[0]}. Go live and the next spin fills in as the winning number.`);
+        const added = missed.length === 0 ? ''
+            : ` ${missed.length} ${missed.length === 1 ? 'spin' : 'spins'} landed since your last result (${missed.map(r => r.number).join(', ')}) and ${missed.length === 1 ? 'is' : 'are'} now in your record.`;
+        setStatus(`${tableName(table)}: ${dom.number1.value} then ${dom.number2.value}.${added || ' Go live and the next spin fills in as the winning number.'}`);
     } catch (error) {
         setStatus(evo.describeError(error), 'error');
     } finally {
@@ -466,8 +508,13 @@ async function loadHistory() {
     }
 }
 
-/** Feeds one live round into the app the same way a typed result would be. */
-async function processRound(round) {
+/**
+ * Feeds one round from the table into the app the same way a typed result would be.
+ * @param {Object} round
+ * @param {Object} [options]
+ * @param {boolean} [options.flash=true] - Show the number landing; off when catching up on several
+ */
+async function processRound(round, { flash = true } = {}) {
     const spin = round.number;
     apiContext.addSpin(spin, { force: true });
 
@@ -476,12 +523,14 @@ async function processRound(round) {
 
     if (!isNaN(num1) && !isNaN(num2)) {
         dom.winningNumberInput.value = spin;
-        dom.winningNumberInput.classList.add('just-landed');
-        await sleep(600);
+        if (flash) {
+            dom.winningNumberInput.classList.add('just-landed');
+            await sleep(600);
+        }
         await handleSubmitResult(true);
         dom.winningNumberInput.classList.remove('just-landed');
         // handleSubmitResult queues the next calculation; let it run before the next round
-        await sleep(150);
+        await sleep(flash ? 150 : 80);
     } else {
         const recent = apiContext.getRecentSpins(2);
         if (recent.length >= 2) {
@@ -505,7 +554,7 @@ function startLive() {
     }
 
     const started = apiContext.startLivePolling({
-        getIntervalMs: () => evo.recommendedPollMs(apiContext.getMeta()?.plan),
+        getIntervalMs: () => evo.livePollMs(apiContext.getMeta()?.plan),
         onRounds: async (rounds) => {
             for (const round of rounds) {
                 await processRound(round);
@@ -526,6 +575,8 @@ function startLive() {
                 case 'baseline':
                     renderLivePill('live', `last spin ${formatAge(status.table?.age_seconds)}`);
                     if (status.type === 'baseline') {
+                        // Nothing was read from this table before, so the boxes don't hold its last two spins
+                        startFromSingleSpin(status.round.number);
                         setStatus(`Following ${tableName(table)}. Last number ${status.round.number}; waiting for the next spin.`);
                     }
                     break;

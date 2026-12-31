@@ -3,9 +3,9 @@
 
 import { sectorContext } from './sectorContext.js';
 import { numberContext } from './numberContext.js';
-import { getLive, getHistoryPage, isRound, MIN_SECONDS_BETWEEN_ROUNDS, MIN_POLL_MS } from './evolutionApi.js';
+import { getLive, getHistoryPage, isRound, MIN_SECONDS_BETWEEN_ROUNDS, MIN_POLL_MS, MAX_POLL_MS } from './evolutionApi.js';
 
-const MAX_BACKOFF_MS = 60000;
+const MAX_BACKOFF_MS = 60000; // added to the normal wait after repeated errors
 // Errors that mean polling cannot succeed until the person changes something
 const FATAL_POLL_ERRORS = new Set([
     'quota_exceeded', 'invalid_key', 'key_replaced', 'key_not_configured',
@@ -27,6 +27,8 @@ class ApiContextManager {
         // Newest round already handled, so live polling only reports newer ones
         this.lastRoundId = null;
         this.lastRoundTimestamp = null;
+        // Results typed in by hand since that round, oldest first, so live mode doesn't record them again
+        this.typedResults = [];
 
         // Plan info from /v1/meta, and the history the context was calibrated on
         this.meta = null;
@@ -98,6 +100,7 @@ class ApiContextManager {
             this.numberDataAvailable = false;
             this.lastRoundId = null;
             this.lastRoundTimestamp = null;
+            this.typedResults = [];
             this.calibrationWindow = null;
             sectorContext.reset();
             numberContext.reset();
@@ -121,11 +124,36 @@ class ApiContextManager {
     /**
      * Marks the newest round already in the app, so live polling starts after it
      * @param {{round_id: string, timestamp: string}|null} round
+     * @param {number[]} [typedAhead] - Results typed in that are newer than this round, oldest first
      */
-    markLatestRound(round) {
+    markLatestRound(round, typedAhead = []) {
         if (!round) return;
         this.lastRoundId = round.round_id ?? null;
         this.lastRoundTimestamp = round.timestamp ?? null;
+        this.typedResults = [...typedAhead];
+    }
+
+    /** Remembers a result typed in by hand, so live mode can tell it is already recorded */
+    noteTypedResult(number) {
+        if (this.lastRoundId !== null) this.typedResults.push(number);
+    }
+
+    /**
+     * Drops rounds that were already typed in by hand.
+     * @param {Array} rounds - New rounds, oldest first
+     * @returns {{rounds: Array, typedAhead: number[]}} What is left to record, and typed
+     *   results the feed has not reached yet
+     * @private
+     */
+    _withoutTyped(rounds) {
+        const typed = this.typedResults;
+        for (let start = 0; start < typed.length; start++) {
+            const overlap = Math.min(typed.length - start, rounds.length);
+            if (rounds.slice(0, overlap).every((r, i) => r.number === typed[start + i])) {
+                return { rounds: rounds.slice(overlap), typedAhead: typed.slice(start + overlap) };
+            }
+        }
+        return { rounds, typedAhead: [] };
     }
 
     /**
@@ -201,11 +229,11 @@ class ApiContextManager {
         const table = this.currentTable;
         let backoffMs = 0;
 
+        const waitMs = () => Math.min(MAX_POLL_MS, this.pollingIntervalMs) + backoffMs;
         const schedule = () => {
             if (!this.isLivePolling || generation !== this.pollGeneration) return;
             if (getIntervalMs) this.setPollingInterval(getIntervalMs());
-            const wait = Math.min(MAX_BACKOFF_MS, this.pollingIntervalMs + backoffMs);
-            this.pollingTimer = setTimeout(tick, wait);
+            this.pollingTimer = setTimeout(tick, waitMs());
         };
 
         const tick = async () => {
@@ -224,7 +252,8 @@ class ApiContextManager {
                 onStatus({ type: entry.stale ? 'stale' : 'tick', table: entry });
 
                 const latest = entry.latest;
-                if (!isRound(latest) || latest.round_id === this.lastRoundId) {
+                // The timestamp settles it if the feed changes its ID format mid-session
+                if (!isRound(latest) || latest.round_id === this.lastRoundId || latest.timestamp === this.lastRoundTimestamp) {
                     return schedule();
                 }
 
@@ -235,10 +264,11 @@ class ApiContextManager {
                     return schedule();
                 }
 
-                const rounds = await this._roundsSinceLast(table, latest, onStatus);
+                const landed = await this._roundsSinceLast(table, latest, onStatus);
                 if (generation !== this.pollGeneration) return;
 
-                this.markLatestRound(latest);
+                const { rounds, typedAhead } = this._withoutTyped(landed);
+                this.markLatestRound(latest, typedAhead);
                 if (rounds.length > 0) {
                     await onRounds(rounds);
                 }
@@ -250,7 +280,7 @@ class ApiContextManager {
                     return;
                 }
                 backoffMs = Math.min(MAX_BACKOFF_MS, backoffMs ? backoffMs * 2 : 5000);
-                onStatus({ type: 'retry', error, retryInMs: this.pollingIntervalMs + backoffMs });
+                onStatus({ type: 'retry', error, retryInMs: waitMs() });
             }
             schedule();
         };

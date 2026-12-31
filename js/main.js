@@ -89,10 +89,20 @@ try {
     indexedDB?.deleteDatabase('tensorflowjs');
 } catch (e) { /* storage may be unavailable */ }
 
+/** Puts the two newest numbers back in the boxes, so the recommendation and hit rates return after a refresh */
+function restoreInputs() {
+    const [newest, previous] = state.recentSpinRun(2);
+    if (newest === undefined || previous === undefined) return;
+    document.getElementById('number1').value = previous;
+    document.getElementById('number2').value = newest;
+}
+restoreInputs();
+
 // 4. Run the initial analyses and render the UI based on loaded state
 console.log("main.js: Running initial analyses.");
 analysis.runAllAnalyses(); // This will update analysis panels and potentially pending history item details
 ui.renderHistory(); // Ensure history list is rendered based on loaded state
+ui.updateWinLossCounter(); // The record comes from the saved history too
 
 // NEW: Call updateMainRecommendationDisplay explicitly on initial load to show current recommendation
 // This uses the current input fields (which might be empty) and current settings.

@@ -81,6 +81,27 @@ export function spinSequence(items = history) {
     return [...(seeds.length === 2 ? seeds : []), ...resolved.map(item => item.winningNumber)];
 }
 
+/**
+ * The app's newest unbroken run of spins, newest first: the open calculation's two numbers,
+ * then every earlier result that leads up to them.
+ */
+export function recentSpinRun(max = 8, items = history) {
+    const open = items.find(item => item.status === 'pending' && item.winningNumber === null);
+    const resolved = items
+        .filter(item => item.winningNumber !== null && item.winningNumber !== undefined && item.status !== 'pending')
+        .sort((a, b) => b.id - a.id);
+    const start = open || (resolved[0] && { num1: resolved[0].num2, num2: resolved[0].winningNumber });
+    if (!start || !Number.isInteger(start.num1) || !Number.isInteger(start.num2)) return [];
+
+    const run = [start.num2, start.num1];
+    for (let i = 0; i < resolved.length && run.length < max; i++) {
+        const item = resolved[i];
+        if (item.winningNumber !== run[i] || item.num2 !== run[i + 1]) break;
+        run.push(item.num1);
+    }
+    return run.slice(0, max);
+}
+
 // --- State Modifying Functions ---
 export function setHistory(newHistory) { history = newHistory; }
 export function setConfirmedWinsLog(newLog) { confirmedWinsLog = newLog; }
@@ -120,7 +141,25 @@ export function setToggles(toggles) {
     betMode = config.BET_MODE_IDS.includes(toggles.betMode) ? toggles.betMode : d.betMode;
 }
 
+// Streak notes are only read while a recommendation is on screen, and are most of each entry's size
+const NOT_SAVED = new Set(['numberContext', 'sectorContext']);
+const KEEP_WHEN_FULL = 1000;
+
 export function saveState() {
+    try {
+        writeState(history);
+    } catch (error) {
+        // Browser storage is full: keep the newest results, so a refresh still brings back a current record
+        console.warn(`state.js: storage is full, saving the newest ${KEEP_WHEN_FULL} results only.`, error);
+        try {
+            writeState([...history].sort((a, b) => a.id - b.id).slice(-KEEP_WHEN_FULL));
+        } catch (secondError) {
+            console.error('state.js: could not save.', secondError);
+        }
+    }
+}
+
+function writeState(history) {
     localStorage.setItem('terminalCalculatorState', JSON.stringify({
         history,
         confirmedWinsLog,
@@ -132,5 +171,5 @@ export function saveState() {
         TOGGLE_DEFAULTS_VERSION: config.TOGGLE_DEFAULTS_VERSION,
         STRATEGY_CONFIG: config.STRATEGY_CONFIG,
         ADAPTIVE_LEARNING_RATES: config.ADAPTIVE_LEARNING_RATES
-    }));
+    }, (key, value) => NOT_SAVED.has(key) ? undefined : value));
 }

@@ -33,6 +33,8 @@ const RED_NUMBERS = new Set([1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 
 export const MIN_SECONDS_BETWEEN_ROUNDS = 30;
 // Never poll faster than this, whatever the plan allows
 export const MIN_POLL_MS = 4000;
+// Live mode never waits longer than this between checks, even when the plan is too small for it
+export const MAX_POLL_MS = 60000;
 const SECONDS_PER_MONTH = 30 * 24 * 60 * 60;
 
 /** Error raised for any refused or failed API call. `code` is the API's error code. */
@@ -277,6 +279,63 @@ export function latestContinuousSpins(items, max = 50) {
     return { spins, truncatedByGap: false };
 }
 
+/**
+ * Whether two entries are the same spin. IDs normally settle it, but the feed has changed
+ * its ID format before, so the same number within a few seconds also counts.
+ */
+export function sameRound(a, b) {
+    if (!a || !b) return false;
+    if (a.round_id && a.round_id === b.round_id) return true;
+    const apart = Math.abs(Date.parse(a.timestamp) - Date.parse(b.timestamp)) / 1000;
+    return a.number === b.number && apart < MIN_SECONDS_BETWEEN_ROUNDS * 0.6;
+}
+
+/**
+ * The newest rounds with no spin missing between them, newest first. Stops at a gap in the
+ * feed, and at a jump in time between the live spin and the history page.
+ * @param {Array} items - History items, newest first
+ * @param {Object|null} latest - Newest round from /v1/live, when known
+ */
+export function newestUnbrokenRounds(items, latest = null) {
+    const rounds = [];
+    for (const item of items) {
+        if (item.type === 'gap') break;
+        if (isRound(item)) rounds.push(item);
+    }
+    if (!isRound(latest) || rounds.some(r => sameRound(r, latest))) return rounds;
+    if (rounds.length === 0) return [latest];
+
+    const secondsAfter = (newer, older) => (Date.parse(newer.timestamp) - Date.parse(older.timestamp)) / 1000;
+    const spacing = rounds.slice(0, -1).map((r, i) => secondsAfter(r, rounds[i + 1])).sort((a, b) => a - b);
+    const typical = spacing.length >= 2 ? spacing[Math.floor(spacing.length / 2)] : null;
+    const jump = secondsAfter(latest, rounds[0]);
+    if (jump < 0) return rounds;
+    return typical !== null && jump > typical * 1.6 ? [latest] : [latest, ...rounds];
+}
+
+/**
+ * Finds where the app's own run of spins sits in the table's. Both lists are newest first.
+ * @returns {{behind: number, ahead: number}|null} behind: table spins the app has not recorded;
+ *   ahead: spins already typed into the app that the feed does not show yet; null if they don't line up
+ */
+export function alignSpins(tableSpins, appSpins) {
+    const linesUp = (t, a) => {
+        const available = Math.min(tableSpins.length - t, appSpins.length - a);
+        if (available < Math.max(2, Math.min(4, appSpins.length - a))) return false;
+        for (let i = 0; i < Math.min(available, 6); i++) {
+            if (tableSpins[t + i] !== appSpins[a + i]) return false;
+        }
+        return true;
+    };
+    for (let behind = 0; behind < tableSpins.length; behind++) {
+        if (linesUp(behind, 0)) return { behind, ahead: 0 };
+    }
+    for (let ahead = 1; ahead <= 3; ahead++) {
+        if (linesUp(0, ahead)) return { behind: 0, ahead };
+    }
+    return null;
+}
+
 /** Sector keys for a round, using the API's server-computed fields when present. */
 function sectorsForRound(round) {
     const n = round.number;
@@ -406,6 +465,21 @@ export function recommendedPollMs(plan) {
 
     // No point asking much faster than a table can spin
     return Math.round(seconds * 1000);
+}
+
+/** Time live mode really waits between checks: the plan's pace, but at least once a minute. */
+export function livePollMs(plan) {
+    return Math.min(MAX_POLL_MS, recommendedPollMs(plan));
+}
+
+/**
+ * How long live mode can run on the requests left, when it checks faster than the plan's
+ * pace. Each check costs one request, plus one to read history when a new spin has landed.
+ * @returns {number|null} milliseconds, or null when the plan covers the pace or is unknown
+ */
+export function liveRunwayMs(plan) {
+    if (quota.remaining === null || recommendedPollMs(plan) <= MAX_POLL_MS) return null;
+    return (quota.remaining / 2) * MAX_POLL_MS;
 }
 
 /** Plain-language duration: "4 s", "17 s", "4 min", "2 h". */

@@ -154,7 +154,7 @@ export function initializeDomReferences() {
         'lessStrictModeToggle', 'dynamicTerminalNeighbourCountToggle',
         'offsetGroupsToggle', 'offsetOneSpinBackToggle', 'noWrapToggle',
         'rouletteWheelContainer', 'rouletteLegend', 'strategyWeightsDisplay', 'winningNumberInput',
-        'historyInfoToggle', 'historyInfoDropdown', 'winCount', 'lossCount', 'advancedSettingsHeader',
+        'historyInfoToggle', 'historyInfoDropdown', 'winCount', 'lossCount', 'notPlayedCount', 'recordHitRate', 'advancedSettingsHeader',
         'advancedSettingsContent', 'strategyLearningRatesSliders', 'patternThresholdsSliders',
         'adaptiveInfluenceSliders', 'resetParametersButton', 'saveParametersButton', 'loadParametersInput',
         'loadParametersLabel', 'parameterStatusMessage', 'submitResultButton', 'patternAlert',
